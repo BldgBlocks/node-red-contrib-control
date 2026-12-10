@@ -1,14 +1,15 @@
 /**
  * Proof flow verification tests.
- * 
- * These tests load proof flows from examples/proofs/ and verify that
- * nodes behave as expected in a live runtime context. This complements
- * the unit tests by demonstrating end-to-end behavior.
+ *
+ * These tests load the ACTUAL proof flow JSON files from examples/proofs/
+ * through the proof-loader shim (debug -> helper, inject -> dropped) and
+ * verify that nodes behave as expected in a live fake runtime. This means
+ * the proof artifacts themselves are regression-tested: if someone edits a
+ * proof flow and breaks its wiring, these tests fail.
  */
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const { helper, buildFlow } = require("./test-helpers");
+const { helper, waitForMessage, wait } = require("./test-helpers");
+const { loadProofFlow, shimFlow } = require("./proof-loader");
 
 const sineWave = require("../nodes/sine-wave-block");
 const triangleWave = require("../nodes/triangle-wave-block");
@@ -26,36 +27,24 @@ describe("proof flows", function() {
         let flowData;
 
         before(function() {
-            const flowPath = path.join(__dirname, "../examples/proofs/wave-blocks.json");
-            flowData = JSON.parse(fs.readFileSync(flowPath, "utf8"));
+            flowData = loadProofFlow("wave-blocks.json");
         });
 
         it("should generate sine wave output within limits", function() {
             return new Promise((resolve, reject) => {
-                // Build a simple flow with helper node instead of debug node
-                const flow = buildFlow("sine-wave-block", { 
-                    lowerLimit: "0", 
-                    upperLimit: "100", 
-                    period: "10", 
-                    periodUnits: "seconds" 
-                }, "sine-wave-node");
-                
+                const flow = shimFlow(flowData, ["sine-wave-block"]);
                 helper.load(sineWave, flow, function() {
                     const sineNode = helper.getNode("sine-wave-node");
-                    const outNode = helper.getNode("out");
+                    const outNode = helper.getNode("sine-debug-node");
 
-                    // Set up listener BEFORE injecting
-                    outNode.on("input", function(msg) {
+                    waitForMessage(outNode).then(msg => {
                         try {
-                            assert.ok(msg.payload >= 0 && msg.payload <= 100, 
+                            assert.ok(msg.payload >= 0 && msg.payload <= 100,
                                 `sine output ${msg.payload} outside [0, 100]`);
                             resolve();
-                        } catch (err) {
-                            reject(err);
-                        }
-                    });
+                        } catch (err) { reject(err); }
+                    }).catch(reject);
 
-                    // Inject trigger
                     sineNode.receive({ payload: 0 });
                 });
             });
@@ -63,27 +52,18 @@ describe("proof flows", function() {
 
         it("should generate triangle wave output within limits", function() {
             return new Promise((resolve, reject) => {
-                // Build a simple flow with helper node instead of debug node
-                const flow = buildFlow("triangle-wave-block", { 
-                    lowerLimit: "10", 
-                    upperLimit: "50", 
-                    period: "5", 
-                    periodUnits: "seconds" 
-                }, "triangle-wave-node");
-                
+                const flow = shimFlow(flowData, ["triangle-wave-block"]);
                 helper.load(triangleWave, flow, function() {
                     const triangleNode = helper.getNode("triangle-wave-node");
-                    const outNode = helper.getNode("out");
+                    const outNode = helper.getNode("triangle-debug-node");
 
-                    outNode.on("input", function(msg) {
+                    waitForMessage(outNode).then(msg => {
                         try {
-                            assert.ok(msg.payload >= 10 && msg.payload <= 50, 
+                            assert.ok(msg.payload >= 10 && msg.payload <= 50,
                                 `triangle output ${msg.payload} outside [10, 50]`);
                             resolve();
-                        } catch (err) {
-                            reject(err);
-                        }
-                    });
+                        } catch (err) { reject(err); }
+                    }).catch(reject);
 
                     triangleNode.receive({ payload: 0 });
                 });
@@ -92,27 +72,18 @@ describe("proof flows", function() {
 
         it("should generate sawtooth wave output within limits", function() {
             return new Promise((resolve, reject) => {
-                // Build a simple flow with helper node instead of debug node
-                const flow = buildFlow("saw-tooth-wave-block", { 
-                    lowerLimit: "0", 
-                    upperLimit: "10", 
-                    period: "2", 
-                    periodUnits: "seconds" 
-                }, "sawtooth-wave-node");
-                
+                const flow = shimFlow(flowData, ["saw-tooth-wave-block"]);
                 helper.load(sawToothWave, flow, function() {
                     const sawNode = helper.getNode("sawtooth-wave-node");
-                    const outNode = helper.getNode("out");
+                    const outNode = helper.getNode("sawtooth-debug-node");
 
-                    outNode.on("input", function(msg) {
+                    waitForMessage(outNode).then(msg => {
                         try {
-                            assert.ok(msg.payload >= 0 && msg.payload <= 10, 
+                            assert.ok(msg.payload >= 0 && msg.payload <= 10,
                                 `sawtooth output ${msg.payload} outside [0, 10]`);
                             resolve();
-                        } catch (err) {
-                            reject(err);
-                        }
-                    });
+                        } catch (err) { reject(err); }
+                    }).catch(reject);
 
                     sawNode.receive({ payload: 0 });
                 });
@@ -124,36 +95,24 @@ describe("proof flows", function() {
         let flowData;
 
         before(function() {
-            const flowPath = path.join(__dirname, "../examples/proofs/ramp-block.json");
-            flowData = JSON.parse(fs.readFileSync(flowPath, "utf8"));
+            flowData = loadProofFlow("ramp-block.json");
         });
 
         it("should ramp from start to target", function() {
             return new Promise((resolve, reject) => {
-                // Build a simple flow with helper node instead of debug node
-                const flow = buildFlow("ramp-block", { 
-                    startValue: "0", 
-                    targetValue: "100", 
-                    rate: "10",
-                    holdAtTarget: false
-                }, "ramp-node");
-                
+                const flow = shimFlow(flowData, ["ramp-block"]);
                 helper.load(rampBlock, flow, function() {
                     const rampNode = helper.getNode("ramp-node");
-                    const outNode = helper.getNode("out");
+                    const outNode = helper.getNode("ramp-debug-node");
 
-                    // Set up listener BEFORE injecting
-                    outNode.on("input", function(msg) {
+                    waitForMessage(outNode).then(msg => {
                         try {
-                            assert.ok(msg.payload >= 0 && msg.payload <= 10, 
+                            assert.ok(msg.payload >= 0 && msg.payload <= 10,
                                 `ramp output ${msg.payload} should be near start value`);
                             resolve();
-                        } catch (err) {
-                            reject(err);
-                        }
-                    });
+                        } catch (err) { reject(err); }
+                    }).catch(reject);
 
-                    // Inject start trigger
                     rampNode.receive({ payload: 100 });
                 });
             });
@@ -161,38 +120,30 @@ describe("proof flows", function() {
 
         it("should update target via context", function() {
             return new Promise((resolve, reject) => {
-                // Load only the ramp node by filtering the flow
-                const rampOnlyFlow = flowData.filter(node => 
-                    node.type === "tab" || 
-                    node.id === "ramp-node"
-                );
-                
-                helper.load(rampBlock, rampOnlyFlow, function() {
+                const flow = shimFlow(flowData, ["ramp-block"]);
+                helper.load(rampBlock, flow, function() {
                     const rampNode = helper.getNode("ramp-node");
-                    
-                    // Track status
-                    const status = { fill: null, text: "" };
+
+                    // Status spy — node.status() getter crashes in the helper
+                    const last = { fill: null, text: "" };
                     rampNode.status = function(s) {
-                        if (typeof s === "string") {
-                            status.text = s;
+                        if (typeof s === "string" || typeof s === "number") {
+                            last.text = String(s);
                         } else {
-                            status.fill = s.fill;
-                            status.text = s.text;
+                            last.fill = s.fill;
+                            last.text = s.text;
                         }
                     };
 
-                    // Inject context update
                     rampNode.receive({ context: "target", payload: 50 });
 
-                    setTimeout(() => {
+                    wait(50).then(() => {
                         try {
-                            assert.ok(status.text.includes("50"), 
-                                `expected status to include 50, got: ${status.text}`);
+                            assert.ok(last.text.includes("50"),
+                                `expected status to include 50, got: ${last.text}`);
                             resolve();
-                        } catch (err) {
-                            reject(err);
-                        }
-                    }, 10);
+                        } catch (err) { reject(err); }
+                    }).catch(reject);
                 });
             });
         });

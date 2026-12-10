@@ -7,6 +7,121 @@ module.exports = function(RED) {
     }
     const registries = RED._bldgblocks_registries;
 
+    // =========================================================================
+    // Clock abstraction — the single source of time for all bldgblocks nodes.
+    //
+    // Nodes MUST use clock.now(), clock.setInterval(), and clock.setTimeout()
+    // instead of the globals. This lets the test harness (and future tools)
+    // swap in simulated time: an agent can play an 8-hour scenario in
+    // seconds, or replay a recorded schedule deterministically.
+    //
+    // The clock lives on the RED singleton (like registries) so all nodes
+    // share one clock instance. See docs/CLOCK.md for the full strategy.
+    // =========================================================================
+    if (!RED._bldgblocks_clock) {
+        RED._bldgblocks_clock = createClock();
+    }
+    const clock = RED._bldgblocks_clock;
+
+    function createClock() {
+        const real = {
+            now: () => Date.now(),
+            setInterval: (fn, ms) => setInterval(fn, ms),
+            clearInterval: (id) => clearInterval(id),
+            setTimeout: (fn, ms) => setTimeout(fn, ms),
+            clearTimeout: (id) => clearTimeout(id)
+        };
+
+        // Simulated-time state. Active only when mode === "simulated".
+        let simNow = 0;
+        let simTimerSeq = 0;
+        const simTimers = new Map(); // id -> { at, ms, fn, interval }
+
+        function runDueTimers() {
+            // Run timers whose deadline has arrived, in deadline order.
+            // Interval timers re-arm relative to their deadline (t.at += ms)
+            // so missed ticks fire in a catch-up burst without drift.
+            //
+            // Each timer is visited at most once per advance() call: the
+            // deadline is compared against the simNow snapshot taken when
+            // advance() started, so a re-armed interval never re-fires
+            // within the same burst. Callbacks observe the clock at the
+            // deadline they were scheduled for (not the post-advance time),
+            // matching how setInterval behaves in real time.
+            const snapshot = simNow;
+            let guard = 0;
+            while (guard++ < 100000) {
+                let next = null;
+                for (const [id, t] of simTimers) {
+                    if (t.at <= snapshot && (!next || t.at < next.t.at)) next = { id, t };
+                }
+                if (!next) break;
+                const { id, t } = next;
+                const observedAt = simNow;
+                simNow = t.at;
+                if (t.interval) {
+                    t.at += t.ms;
+                } else {
+                    simTimers.delete(id);
+                }
+                t.fn();
+                simNow = observedAt;
+            }
+            simNow = snapshot;
+        }
+
+        const api = {
+            mode: "real",
+            now: () => api.mode === "simulated" ? simNow : real.now(),
+            setInterval: (fn, ms) => {
+                if (api.mode !== "simulated") return real.setInterval(fn, ms);
+                const id = ++simTimerSeq;
+                simTimers.set(id, { at: simNow + ms, ms, fn, interval: true });
+                return id;
+            },
+            clearInterval: (id) => {
+                if (api.mode !== "simulated") return real.clearInterval(id);
+                simTimers.delete(id);
+            },
+            setTimeout: (fn, ms) => {
+                if (api.mode !== "simulated") return real.setTimeout(fn, ms);
+                const id = ++simTimerSeq;
+                simTimers.set(id, { at: simNow + ms, ms, fn, interval: false });
+                return id;
+            },
+            clearTimeout: (id) => {
+                if (api.mode !== "simulated") return real.clearTimeout(id);
+                simTimers.delete(id);
+            },
+
+            // --- Simulation control API (test/agent use only) ---
+
+            /** Start simulated time at an optional epoch (ms). */
+            startSimulation: (startMs) => {
+                api.stopSimulation();
+                simNow = startMs || 0;
+                api.mode = "simulated";
+            },
+
+            /** Advance simulated time by ms, firing due timers. */
+            advance: (ms) => {
+                if (api.mode !== "simulated") throw new Error("clock.advance() requires simulated mode");
+                simNow += ms;
+                runDueTimers();
+            },
+
+            /** Number of pending simulated timers. */
+            pendingTimers: () => simTimers.size,
+
+            /** Stop simulation and clear all simulated timers. */
+            stopSimulation: () => {
+                simTimers.clear();
+                api.mode = "real";
+            }
+        };
+        return api;
+    }
+
     function registerRegistryNode(node) {
         registries.add(node);
         node.on("close", () => registries.delete(node));
@@ -430,7 +545,7 @@ module.exports = function(RED) {
             upperLimit: parseFloat(config.upperLimit),
             period: num(config.period, 10) * (config.periodUnits === "minutes" ? 60000 : config.periodUnits === "seconds" ? 1000 : 1),
             periodUnits: config.periodUnits || "seconds",
-            lastExecution: Date.now(),
+            lastExecution: clock.now(),
             phase: 0
         };
 
@@ -480,7 +595,7 @@ module.exports = function(RED) {
                 }
                 if (boolVal.value === true) {
                     engine.phase = 0;
-                    engine.lastExecution = Date.now();
+                    engine.lastExecution = clock.now();
                     setStatusOK(node, "phase reset");
                 }
                 if (done) done();
@@ -538,7 +653,7 @@ module.exports = function(RED) {
          * Preserves the incoming message (only payload is overwritten).
          */
         engine.tick = function(msg, send) {
-            const now = Date.now();
+            const now = clock.now();
             const deltaTime = (now - engine.lastExecution) / 1000; // Seconds
             engine.lastExecution = now;
 
@@ -602,6 +717,7 @@ module.exports = function(RED) {
         registerRegistryNode,
         lookupPointMetadata,
         createWaveEngine,
-        waveShapes
+        waveShapes,
+        clock
     };
 }

@@ -1,0 +1,121 @@
+[
+    {
+        "id": "tstat-tab",
+        "type": "tab",
+        "label": "Tstat scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "tstat-node",
+        "type": "tstat-block",
+        "z": "tstat-tab",
+        "name": "tstat",
+        "setpoint": "70",
+        "heatingSetpoint": "68",
+        "coolingSetpoint": "74",
+        "coolingOn": "74",
+        "coolingOff": "72",
+        "heatingOff": "68",
+        "heatingOn": "66",
+        "diff": "2",
+        "anticipator": "0.5",
+        "ignoreAnticipatorCycles": "1",
+        "isHeating": false,
+        "algorithm": "single",
+        "operationMode": "auto",
+        "heartbeatTimeoutSec": "0",
+        "startupDelay": "0",
+        "x": 200,
+        "y": 160,
+        "wires": [
+            [
+                "tstat-heating-debug",
+                "tstat-heating-watch"
+            ],
+            [
+                "tstat-above-debug",
+                "tstat-above-watch"
+            ],
+            [
+                "tstat-below-debug",
+                "tstat-below-watch"
+            ]
+        ]
+    },
+    {
+        "id": "tstat-heating-debug",
+        "type": "debug",
+        "z": "tstat-tab",
+        "name": "heating port",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 400,
+        "y": 100,
+        "wires": [[]]
+    },
+    {
+        "id": "tstat-above-debug",
+        "type": "debug",
+        "z": "tstat-tab",
+        "name": "above port",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 400,
+        "y": 160,
+        "wires": [[]]
+    },
+    {
+        "id": "tstat-below-debug",
+        "type": "debug",
+        "z": "tstat-tab",
+        "name": "below port",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 400,
+        "y": 220,
+        "wires": [[]]
+    },
+    {
+        "id": "tstat-heating-watch",
+        "type": "helper",
+        "z": "tstat-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tstat-above-watch",
+        "type": "helper",
+        "z": "tstat-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tstat-below-watch",
+        "type": "helper",
+        "z": "tstat-tab",
+        "wires": [
+            []
+        ]
+    }
+]

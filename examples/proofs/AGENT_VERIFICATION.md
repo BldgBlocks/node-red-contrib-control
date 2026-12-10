@@ -1,141 +1,85 @@
 # Agent Verification with Proof Flows
 
-This document explains how agents can load and verify proof flows in a fake (test) environment.
+Proof flows are the agent's "wire sheet viewer." A human watches wires light up
+in the Node-RED editor; an agent observes the same thing by loading the flow
+into a fake runtime, injecting messages, and reading outputs — the programmatic
+equivalent of watching the debug sidebar.
 
-## Concept
+## The model
 
-Proof flows are Node-RED flow definitions (JSON) that can be loaded into a test environment using `node-red-node-test-helper`. This allows agents to:
+1. **The flow JSON is the artifact.** Flows are written with normal Node-RED
+   nodes (`inject`, `debug`, and bldgblocks nodes). They import cleanly into a
+   real Node-RED editor for human verification.
+2. **A shim adapts them for the fake runtime.** The test helper
+   (`node-red-node-test-helper`) only understands a fixed set of node types, so
+   `test/proof-loader.js` transparently rewrites flows for it:
+   - `debug` nodes → `helper` nodes (same id and wires, so wiring is intact)
+   - `inject` nodes → dropped (agents drive injection via `node.receive()`)
+   - unregistered node types → filtered out (the helper silently fails to load
+     a flow containing unknown types; pass `keepTypes` to shimFlow)
+3. **The agent plays the role of the inject nodes and the debug sidebar.**
+   It sends messages in, reads messages and status out, and compares against
+   expectations.
 
-1. **Load flows programmatically** — no live Node-RED instance needed
-2. **Inject messages** — simulate triggers and observe outputs
-3. **Verify behavior** — assert that outputs match expectations
-4. **Check status** — verify node status messages
-
-## How It Works
-
-The test helper (`node-red-node-test-helper`) provides a fake Node-RED runtime. Agents can:
+## How to run a verification
 
 ```javascript
-const helper = require("node-red-node-test-helper");
-const fs = require("fs");
+const { helper, waitForMessage, wait } = require("./test-helpers");
+const { loadProofFlow, shimFlow } = require("./proof-loader");
+const sineWave = require("../nodes/sine-wave-block");
 
-// Load a proof flow
-const flowData = JSON.parse(fs.readFileSync("examples/proofs/wave-blocks.json", "utf8"));
+const flowData = loadProofFlow("wave-blocks.json");
+const flow = shimFlow(flowData, ["sine-wave-block"]); // keep only this node type
 
-// Initialize helper
-helper.init("/usr/lib/node_modules/node-red/lib/red.js");
-
-// Load the flow
-helper.load(registerFunction, flowData, function() {
-    // Get nodes by ID
+helper.load(sineWave, flow, function() {
     const sineNode = helper.getNode("sine-wave-node");
-    const debugNode = helper.getNode("sine-debug-node");
-    
-    // Inject a message
-    sineNode.receive({ payload: 0 });
-    
-    // Listen for output
-    debugNode.on("input", function(msg) {
-        // Verify behavior
-        console.log("Sine output:", msg.payload);
+    const outNode = helper.getNode("sine-debug-node"); // debug node, shimmed
+
+    // Attach the listener BEFORE injecting (race condition gotcha)
+    waitForMessage(outNode).then(msg => {
+        console.log("sine output:", msg.payload); // the "wire sheet" moment
     });
+
+    sineNode.receive({ payload: 0 }); // the inject node's role
 });
 ```
 
-## Example: Verifying Wave Blocks
+Key rules:
 
-Here's a complete example of how an agent would verify the wave-blocks proof flow:
+- **Listener before inject.** `node.receive()` emits synchronously; a listener
+  attached afterwards never fires.
+- **One node type per load.** Register only the node types present in the
+  filtered flow, or pass all register functions to `helper.load`.
+- **Status getter crashes.** `node.status()` cannot be read in the helper
+  environment — replace it with a recording spy (see `trackStatus` in
+  `test/wave-blocks_spec.js`).
+- **`helper.unload()` in `afterEach`** to fire close handlers and stop timers.
 
-```javascript
-const assert = require("assert");
-const helper = require("node-red-node-test-helper");
-const fs = require("fs");
-const sineWave = require("../../nodes/sine-wave-block");
-const triangleWave = require("../../nodes/triangle-wave-block");
-const sawToothWave = require("../../nodes/saw-tooth-wave-block");
+## What an agent verification looks like in practice
 
-describe("wave-blocks proof flow", function() {
-    this.timeout(5000);
-    
-    let flowData;
-    
-    before(function() {
-        flowData = JSON.parse(fs.readFileSync("examples/proofs/wave-blocks.json", "utf8"));
-    });
-    
-    afterEach(function() {
-        return helper.unload();
-    });
-    
-    it("should generate sine wave output", function() {
-        return new Promise((resolve, reject) => {
-            helper.load(sineWave, flowData, function() {
-                const sineNode = helper.getNode("sine-wave-node");
-                const debugNode = helper.getNode("sine-debug-node");
-                
-                // Inject trigger
-                sineNode.receive({ payload: 0 });
-                
-                // Wait for output
-                debugNode.on("input", function(msg) {
-                    try {
-                        assert.ok(msg.payload >= 0 && msg.payload <= 100);
-                        resolve();
-                    } catch (err) {
-                        reject(err);
-                    }
-                });
-            });
-        });
-    });
-    
-    it("should generate triangle wave output", function() {
-        return new Promise((resolve, reject) => {
-            helper.load(triangleWave, flowData, function() {
-                const triangleNode = helper.getNode("triangle-wave-node");
-                const debugNode = helper.getNode("triangle-debug-node");
-                
-                triangleNode.receive({ payload: 0 });
-                
-                debugNode.on("input", function(msg) {
-                    try {
-                        assert.ok(msg.payload >= 10 && msg.payload <= 50);
-                        resolve();
-                    } catch (err) {
-                        reject(err);
-                    }
-                });
-            });
-        });
-    });
-});
-```
+An agent walks a scenario:
 
-## Agent Workflow
+1. Load the flow (shimmed).
+2. Inject a sequence of inputs — mimicking what a human would click on inject
+   nodes, including context-tagged messages (`{ context: "target", payload: 50 }`).
+3. After each input, read the outputs at the wired debug nodes and the node
+   status (via spy).
+4. Compare against the expected behavior documented in the flow's `info`
+   field and the node's help text.
+5. Report: pass/fail per observation, plus any surprises (unexpected outputs,
+   missing outputs, status text that doesn't match reality).
 
-1. **Load flow** — parse JSON, initialize helper, load flow
-2. **Inject messages** — use `node.receive()` to trigger behavior
-3. **Listen for outputs** — attach listeners to debug nodes or output helpers
-4. **Assert behavior** — verify outputs match expectations
-5. **Check status** — use `trackStatus()` spy to verify status messages
-6. **Cleanup** — call `helper.unload()` to trigger close handlers
+Surprises are valuable: they are holes in the node's usage story. If an agent
+cannot express a reasonable scenario with the available inputs and contexts,
+that's a design finding worth filing.
 
-## Benefits
+## Current proofs
 
-- **No live runtime needed** — runs in-memory via test helper
-- **Fast** — no network overhead, no UI rendering
-- **Deterministic** — same inputs always produce same outputs
-- **Agent-accessible** — agents can load flows and verify behavior programmatically
-- **Complements unit tests** — proof flows demonstrate end-to-end behavior
+| Flow | Demonstrates |
+|---|---|
+| `wave-blocks.json` | sine/triangle/sawtooth generation, limits, periods, shared trigger |
+| `ramp-block.json` | ramp start, context target/rate updates, reset |
 
-## Limitations
-
-- **Not a replacement for unit tests** — proof flows demonstrate behavior, unit tests verify correctness
-- **Requires node registration** — must register node types before loading flows
-- **Limited to test helper capabilities** — some Node-RED features may not be available
-
-## Future Enhancements
-
-- **Flow validation** — ensure flows are importable before running
-- **Agent API** — higher-level API for loading flows and verifying behavior
-- **Flow generation** — automatically generate proof flows from node definitions
+Automated regression coverage for these flows lives in
+`test/proof-flows_spec.js` — the same JSON files are loaded there, so edits to
+a proof flow that break its behavior fail the test suite.

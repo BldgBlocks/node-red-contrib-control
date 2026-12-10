@@ -64,7 +64,7 @@ module.exports = function(RED) {
         node.startupTimer = null;
         if (!node.startupComplete) {
             utils.setStatusWarn(node, `startup delay: ${node.startupDelay}s`);
-            node.startupTimer = setTimeout(() => {
+            node.startupTimer = utils.clock.setTimeout(() => {
                 node.startupComplete = true;
                 node.startupTimer = null;
                 utils.setStatusOK(node, "startup delay complete");
@@ -155,7 +155,7 @@ module.exports = function(RED) {
 
         function clearHeartbeatTimer() {
             if (node.heartbeatTimer) {
-                clearTimeout(node.heartbeatTimer);
+                utils.clock.clearTimeout(node.heartbeatTimer);
                 node.heartbeatTimer = null;
             }
         }
@@ -181,7 +181,7 @@ module.exports = function(RED) {
             cyclesSinceModeChange = 0;
 
             const statusInput = lastInput;
-            const nowSec = Date.now() / 1000;
+            const nowSec = utils.clock.now() / 1000;
             const staleAgeSec = node.lastPayloadTs ? Math.max(0, nowSec - node.lastPayloadTs) : null;
             const effectiveThresholds = computeThresholds(0);
 
@@ -241,7 +241,7 @@ module.exports = function(RED) {
         function armHeartbeatTimer() {
             if (node.heartbeatTimeoutSec <= 0) return;
             clearHeartbeatTimer();
-            node.heartbeatTimer = setTimeout(triggerHeartbeatFailsafe, node.heartbeatTimeoutSec * 1000);
+            node.heartbeatTimer = utils.clock.setTimeout(triggerHeartbeatFailsafe, node.heartbeatTimeoutSec * 1000);
         }
 
         // ====================================================================
@@ -334,7 +334,7 @@ module.exports = function(RED) {
                     return;
                 }
                 lastInput = input;
-                node.lastPayloadTs = Date.now() / 1000;
+                node.lastPayloadTs = utils.clock.now() / 1000;
                 node.failsafeOff = false;
                 armHeartbeatTimer();
             } else if (node.operationMode !== "off") {
@@ -487,7 +487,7 @@ module.exports = function(RED) {
             // ----------------------------------------------------------------
             const operationState = runtimeState;
             const statusInput = input !== null ? input : lastInput;
-            const staleAgeSec = node.lastPayloadTs ? Math.max(0, (Date.now() / 1000) - node.lastPayloadTs) : null;
+            const staleAgeSec = node.lastPayloadTs ? Math.max(0, (utils.clock.now() / 1000) - node.lastPayloadTs) : null;
             const statusInfo = {
                 algorithm: node.algorithm,
                 input: statusInput,
@@ -570,7 +570,7 @@ module.exports = function(RED) {
         // ====================================================================
         node.on("close", function(done) {
             if (node.startupTimer) {
-                clearTimeout(node.startupTimer);
+                utils.clock.clearTimeout(node.startupTimer);
                 node.startupTimer = null;
             }
             clearHeartbeatTimer();

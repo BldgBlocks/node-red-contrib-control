@@ -10,7 +10,7 @@ module.exports = function(RED) {
         node.targetValue = utils.num(config.targetValue, 100);
         node.rate = utils.num(config.rate, 1); // units per second
         node.holdAtTarget = config.holdAtTarget === true;
-        node.lastUpdate = Date.now();
+        node.lastUpdate = utils.clock.now();
         node.lastInputMsg = null;
         node.updateTimer = null;
 
@@ -42,7 +42,7 @@ module.exports = function(RED) {
         function updateOutput() {
             if (!node.lastInputMsg) return;
 
-            const now = Date.now();
+            const now = utils.clock.now();
             const elapsed = (now - node.lastUpdate) / 1000; // seconds
             const maxChange = node.rate * elapsed;
 
@@ -64,14 +64,14 @@ module.exports = function(RED) {
         }
 
         function startTimer() {
-            if (node.updateTimer) clearInterval(node.updateTimer);
+            if (node.updateTimer) utils.clock.clearInterval(node.updateTimer);
             // Update every 100ms while ramping
-            node.updateTimer = setInterval(updateOutput, 100);
+            node.updateTimer = utils.clock.setInterval(updateOutput, 100);
         }
 
         function stopTimer() {
             if (node.updateTimer) {
-                clearInterval(node.updateTimer);
+                utils.clock.clearInterval(node.updateTimer);
                 node.updateTimer = null;
             }
         }
@@ -126,7 +126,7 @@ module.exports = function(RED) {
                         }
                         if (boolVal.value === true) {
                             node.currentValue = utils.num(config.startValue, 0);
-                            node.lastUpdate = Date.now();
+                            node.lastUpdate = utils.clock.now();
                             stopTimer();
                             setStatus("reset");
                         }

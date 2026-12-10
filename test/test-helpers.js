@@ -13,6 +13,17 @@ const helper = require("node-red-node-test-helper");
 helper.init("/usr/lib/node_modules/node-red/lib/red.js");
 
 /**
+ * The singleton RED object used by loaded nodes. Exposed so test tools
+ * (scenario harness, clock control) can reach shared state such as
+ * utils.clock via require("../nodes/utils")(RED).
+ *
+ * Verified: helper.init() makes the Node-RED runtime require this exact
+ * module, so the require cache returns the same singleton object the
+ * loaded nodes receive.
+ */
+const RED = require("/usr/lib/node_modules/node-red/lib/red.js");
+
+/**
  * Build a minimal test flow with a single node under test.
  * Includes a flow tab for proper status() support.
  * @param {string} type - Node type name (e.g., "delay-block")
@@ -124,6 +135,7 @@ function wait(ms) {
 
 module.exports = {
     helper,
+    RED,
     buildFlow,
     sendTagged,
     sendPayload,
