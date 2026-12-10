@@ -19,6 +19,26 @@ Each proof flow file (`.json`) contains one or more Node-RED flows demonstrating
 - `context-handling.json` — context message handling and validation
 - `timer-lifecycle.json` — timer cleanup and interval management
 
+### Scenario proofs (simulated time)
+
+`*-scenario.json` flows are driven by the scenario harness
+(`test/scenario-harness.js`) in simulated time — see `docs/CLOCK.md` for the
+full strategy. Each has a matching `test/*_scenario_spec.js`:
+
+- `latch-scenario.json` — set/reset latch with priority
+- `thermistor-scenario.json` — resistance-to-temperature conversion
+- `delay-scenario.json` — on/off delay with cancel
+- `call-status-scenario.json` — HVAC call aggregation and status
+- `and-debounce-scenario.json` / `or-debounce-scenario.json` — input debounce
+- `pid-scenario.json` (+ `-integral`, `-deadband`, `-disabled` variants) — PID control
+- `tstat-scenario.json` — thermostat call hysteresis and cycle counting
+- `tstat-changeover-scenario.json` — changeover mode selection feeding tstat calls (pair proof)
+- `network-lan-scenario.json` — bridge + point-read/point-write with a mocked remote device
+
+Scenario flows use `startupDelay: 0` / `initWindow: 0` / `persistState: false`
+where applicable so simulated-time assertions are deterministic and no disk
+state is written during tests.
+
 ## Usage
 
 ### Importing into Node-RED

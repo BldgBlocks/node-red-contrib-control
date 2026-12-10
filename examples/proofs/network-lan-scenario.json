@@ -1,0 +1,88 @@
+[
+    {
+        "id": "lan-tab",
+        "type": "tab",
+        "label": "Network LAN scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "lan-registry",
+        "type": "network-service-registry",
+        "z": "lan-tab",
+        "name": "Main registry"
+    },
+    {
+        "id": "lan-bridge",
+        "type": "network-service-bridge",
+        "z": "lan-tab",
+        "name": "bridge",
+        "startupDelay": "0",
+        "requestTimeout": "5000",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "lan-wire-out"
+            ]
+        ]
+    },
+    {
+        "id": "lan-wire-out",
+        "type": "helper",
+        "z": "lan-tab",
+        "name": "wire out",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "lan-reader",
+        "type": "network-point-read",
+        "z": "lan-tab",
+        "name": "reader",
+        "pointId": "101",
+        "bridgeNodeId": "lan-bridge",
+        "outputProperty": "payload",
+        "x": 200,
+        "y": 260,
+        "wires": [
+            [
+                "lan-read-watch"
+            ]
+        ]
+    },
+    {
+        "id": "lan-read-watch",
+        "type": "helper",
+        "z": "lan-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "lan-writer",
+        "type": "network-point-write",
+        "z": "lan-tab",
+        "name": "writer",
+        "pointId": "202",
+        "priority": "8",
+        "inputProperty": "payload",
+        "bridgeNodeId": "lan-bridge",
+        "x": 200,
+        "y": 380,
+        "wires": [
+            [
+                "lan-write-watch"
+            ]
+        ]
+    },
+    {
+        "id": "lan-write-watch",
+        "type": "helper",
+        "z": "lan-tab",
+        "wires": [
+            []
+        ]
+    }
+]

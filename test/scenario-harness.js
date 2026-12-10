@@ -67,6 +67,15 @@ async function runScenario(opts) {
     const series = {};
     watchIds.forEach(id => { series[id] = []; });
 
+    // Start the simulation BEFORE loading the flow. Nodes capture clock
+    // timestamps at construction (e.g. changeover's initStartTime, tstat's
+    // startup timer); if the clock is still in real mode at construction,
+    // those captures use the real epoch (~1.7e12 s) while simulated time
+    // runs from a much smaller value, making elapsed-time math negative
+    // and init windows / startup delays never expire.
+    const clock = utils.clock;
+    clock.startSimulation(startAt);
+
     // Row-time override: while a row is in flight, collected messages are
     // stamped with the row's ABSOLUTE simulated time (startAt + row.t)
     // rather than clock.now(). Async input handlers may complete after the
@@ -94,9 +103,6 @@ async function runScenario(opts) {
             } catch (e) { reject(e); }
         });
     });
-
-    const clock = utils.clock;
-    clock.startSimulation(startAt);
 
     try {
         let lastRowT = 0;

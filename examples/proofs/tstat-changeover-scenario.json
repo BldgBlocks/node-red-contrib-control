@@ -1,0 +1,122 @@
+[
+    {
+        "id": "tc-tab",
+        "type": "tab",
+        "label": "Tstat + changeover pair",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "tc-changeover",
+        "type": "changeover-block",
+        "z": "tc-tab",
+        "name": "changeover",
+        "inputProperty": "payload",
+        "algorithm": "single",
+        "algorithmType": "dropdown",
+        "operationMode": "auto",
+        "operationModeType": "dropdown",
+        "setpoint": "70",
+        "setpointType": "num",
+        "heatingSetpoint": "68",
+        "heatingSetpointType": "num",
+        "coolingSetpoint": "74",
+        "coolingSetpointType": "num",
+        "heatingOn": "66",
+        "heatingOnType": "num",
+        "coolingOn": "74",
+        "coolingOnType": "num",
+        "deadband": "2",
+        "deadbandType": "num",
+        "extent": "0",
+        "extentType": "num",
+        "swapTime": "60",
+        "swapTimeType": "num",
+        "minTempSetpoint": "55",
+        "minTempSetpointType": "num",
+        "maxTempSetpoint": "90",
+        "maxTempSetpointType": "num",
+        "initWindow": "0",
+        "persistState": false,
+        "x": 160,
+        "y": 120,
+        "wires": [
+            [
+                "tc-tstat"
+            ]
+        ]
+    },
+    {
+        "id": "tc-tstat",
+        "type": "tstat-block",
+        "z": "tc-tab",
+        "name": "tstat",
+        "algorithm": "single",
+        "algorithmType": "dropdown",
+        "operationMode": "auto",
+        "operationModeType": "dropdown",
+        "setpoint": "70",
+        "setpointType": "num",
+        "heatingSetpoint": "68",
+        "heatingSetpointType": "num",
+        "coolingSetpoint": "74",
+        "coolingSetpointType": "num",
+        "coolingOn": "74",
+        "coolingOnType": "num",
+        "coolingOff": "72",
+        "coolingOffType": "num",
+        "heatingOff": "68",
+        "heatingOffType": "num",
+        "heatingOn": "66",
+        "heatingOnType": "num",
+        "diff": "2",
+        "diffType": "num",
+        "anticipator": "0.5",
+        "anticipatorType": "num",
+        "ignoreAnticipatorCycles": "1",
+        "ignoreAnticipatorCyclesType": "num",
+        "isHeating": "isHeating",
+        "isHeatingType": "msg",
+        "heartbeatTimeoutSec": "0",
+        "heartbeatTimeoutSecType": "num",
+        "startupDelay": "0",
+        "startupDelayType": "num",
+        "x": 400,
+        "y": 120,
+        "wires": [
+            [
+                "tc-heating-watch"
+            ],
+            [
+                "tc-above-watch"
+            ],
+            [
+                "tc-below-watch"
+            ]
+        ]
+    },
+    {
+        "id": "tc-heating-watch",
+        "type": "helper",
+        "z": "tc-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tc-above-watch",
+        "type": "helper",
+        "z": "tc-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tc-below-watch",
+        "type": "helper",
+        "z": "tc-tab",
+        "wires": [
+            []
+        ]
+    }
+]

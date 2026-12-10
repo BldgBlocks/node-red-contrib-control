@@ -1,0 +1,74 @@
+[
+    {
+        "id": "pid-int-tab",
+        "type": "tab",
+        "label": "PID integral scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "pid-int-node",
+        "type": "pid-block",
+        "z": "pid-int-tab",
+        "name": "pid-int",
+        "inputProperty": "payload",
+        "outputProperty": "payload",
+        "kp": "1",
+        "kpType": "num",
+        "ki": "1",
+        "kiType": "num",
+        "kd": "0",
+        "kdType": "num",
+        "setpoint": "50",
+        "setpointType": "num",
+        "deadband": "0",
+        "deadbandType": "num",
+        "setpointRateLimit": "0",
+        "setpointRateLimitType": "num",
+        "dbBehavior": "ReturnToZero",
+        "outMin": "",
+        "outMinType": "num",
+        "outMax": "",
+        "outMaxType": "num",
+        "maxChange": "0",
+        "maxChangeType": "num",
+        "directAction": false,
+        "run": "true",
+        "runType": "bool",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "pid-int-debug",
+                "pid-watch"
+            ]
+        ]
+    },
+    {
+        "id": "pid-int-debug",
+        "type": "debug",
+        "z": "pid-int-tab",
+        "name": "pid output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 420,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "pid-watch",
+        "type": "helper",
+        "z": "pid-int-tab",
+        "wires": [
+            []
+        ]
+    }
+]

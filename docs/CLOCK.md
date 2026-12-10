@@ -28,9 +28,12 @@ instant, repeatable, agent-drivable verification for free.
 
 ## The clock API
 
-The clock lives on the Node-RED singleton (`RED._bldgblocks_clock`) and is
-exposed to every node via `utils.clock` (see `nodes/utils.js`). Nodes obtain
-utils the usual way: `const utils = require("./utils")(RED);`
+The clock is a **module-level singleton** in `nodes/utils.js` (exposed on the
+RED singleton as `RED._bldgblocks_clock` for introspection) and is exposed to
+every node via `utils.clock`. It is deliberately NOT per-RED: in tests,
+node-red-node-test-helper can hand nodes a different RED object than the test
+script uses, and a per-RED clock would split the simulation in two. Nodes
+obtain utils the usual way: `const utils = require("./utils")(RED);`
 
 ### Node-facing API (use these in node code)
 
@@ -147,11 +150,22 @@ editor exports (importable into a real editor unchanged):
 
 ### Timing model — what to know before you assert
 
+- **Simulation starts BEFORE the flow loads.** Nodes capture clock timestamps
+  at construction (changeover's `initStartTime`, tstat's startup timer, the
+  bridge's `startupTime`). If the clock were still in real mode at
+  construction, those captures would use the real epoch (~1.7e12 s) while
+  simulated time runs from a much smaller value — elapsed-time math goes
+  negative and init windows / startup delays never expire. The harness calls
+  `clock.startSimulation(startAt)` before `helper.load()`.
+- **Rows advance the clock by DELTA, not by `row.t`.** `row.t` is absolute
+  (ms from scenario start), so the harness advances by `row.t - lastRowT`.
+  Advancing by `row.t` itself would run the clock ahead of the stamped row
+  times and inflate every time window (debounce, swap timers, init windows).
 - **Rows are injected at their timestamp.** The harness advances the clock to
-  `row.t`, injects, then waits for the event loop to go quiet before the next
-  row. Collected messages are stamped with the row's absolute time
-  (`startAt + row.t`), so series timestamps are exact regardless of when the
-  node's handler actually ran.
+  the row's timestamp, injects, then waits for the event loop to go quiet
+  before the next row. Collected messages are stamped with the row's absolute
+  time (`startAt + row.t`), so series timestamps are exact regardless of when
+  the node's handler actually ran.
 - **Async input handlers are normal.** Many nodes use
   `async function(msg, send, done)`; their `send()` lands on a later tick.
   The harness quiesces the event loop after each row (bounded rounds of
@@ -180,9 +194,15 @@ Checklist for any node that touches time:
 6. Optionally add a scenario spec: build a rows table that crosses the
    interesting thresholds, assert with `aggregate`.
 
-**Migrated pilots:** `tstat-block`, `ramp-block`, wave engine (in
-`nodes/utils.js`). Other time-using nodes are not yet migrated — grep for
-`Date.now()` / `setTimeout` / `setInterval` in `nodes/` to find them.
+**Migration status:** COMPLETE for all time-using nodes — `tstat-block`,
+`changeover-block`, `ramp-block`, `delay-block`, `frequency-block`,
+`rate-limit-block`, `history-collector`, `history-buffer`, wave engine (in
+`nodes/utils.js`), and the network bridge/point nodes. The only remaining
+`Date.now()` is the clock's own `real.now` fallback in `nodes/utils.js`
+(intentional). `history-buffer`'s `checkHourBoundary` uses
+`new Date().getHours()` deliberately — that is wall-clock calendar logic,
+not elapsed time. Grep for `Date.now()` / `setTimeout` / `setInterval` in
+`nodes/` if you add a new time-using node.
 
 ## Testing gotchas (learned the hard way)
 
