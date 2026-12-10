@@ -42,17 +42,17 @@ Unmatched values trigger an error.
 
 ### Outputs
 : payload (any) : Cached value when `execute` is triggered; `null` if cache is empty.  
-: other properties : Included only if "Clone Message" mode is selected.
+: other properties : Included only if operation mode is `clone`.
 
 ### Properties
 : name (string) : Display name in editor. Default; "".  
-: operationMode (string) : Selects output behavior; "Clone Message" (full message) or "Payload Only" (just payload).
+: operationMode (string) : Selects output behavior; `clone` (full message) or `payload` (just payload).
 
 ### Details
 Stores the entire input message when `msg.context = "update"`.  
 
-Outputs either a full copy of the cached message (`operationMode = "Clone Message"`) 
-or a new message with only the cached `msg.payload`
+Outputs either a full copy of the cached message (`operationMode = "clone"`) 
+or a new message with only the cached `msg.payload` (`operationMode = "payload"`)
 
 Clears the cache to `null` when `msg.context = "reset"` with `msg.payload = true`.  
 

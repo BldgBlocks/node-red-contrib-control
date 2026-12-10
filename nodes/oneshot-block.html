@@ -51,7 +51,8 @@
         icon: "font-awesome/fa-bolt",
         paletteLabel: "oneshot",
         label: function() {
-            return this.name || `oneshot (${this.duration}${this.durationUnits.charAt(0)})`;
+            const unit = (this.durationUnits || "milliseconds").charAt(0);
+            return this.name || `oneshot (${this.duration}${unit})`;
         }
     });
 </script>

@@ -62,7 +62,7 @@
         icon: "font-awesome/fa-pencil",
         paletteLabel: "network point write",
         label: function() {
-            const id = this.pointId ? ` #${this.pointId}` : " (unconfigured)";
+            const id = (this.pointId !== undefined && this.pointId !== null && this.pointId !== "") ? ` #${this.pointId}` : " (unconfigured)";
             const pri = this.priority ? ` @${this.priority}` : "";
             return this.name ? `${this.name}${id}${pri}` : `network point write${id}${pri}`;
         },

@@ -15,7 +15,7 @@
     <div class="form-row">
         <label for="node-input-precision" title="Rounding precision (0.1 for tenths, 0.5 for halves, 1.0 for whole numbers)"><i class="fa fa-ruler"></i> Precision</label>
         <select id="node-input-precision">
-            <option value="0.01">0.01 (hundreths)</option>
+            <option value="0.01">0.01 (hundredths)</option>
             <option value="0.1">0.1 (tenths)</option>
             <option value="0.5">0.5 (halves)</option>
             <option value="1.0">1.0 (whole)</option>
@@ -41,7 +41,7 @@
         icon: "font-awesome/fa-circle-o-notch",
         paletteLabel: "round",
         label: function() {
-            return this.name || "";
+            return this.name || this.paletteLabel;
         },
         oneditprepare: function() {
             if (!this.outputProperty || !this.outputProperty.trim()) {
@@ -70,7 +70,7 @@ Rounds a float to the nearest configurable precision (tenth, half, or whole numb
 : precision (string) : Rounding precision
 
 ### Details
-Rounds a float to the nearest hundreth (0.01), tenth (0.1), half (0.5), or whole number (1.0), set via editor or `msg.context = "precision"`.
+Rounds a float to the nearest hundredth (0.01), tenth (0.1), half (0.5), or whole number (1.0), set via editor or `msg.context = "precision"`.
 - Reads input from the message property specified in the **Input Property** field (default: `msg.payload`)
 - Writes output to the message property specified in the **Output Property** field (default: `msg.payload`)
 - Operates as a passthrough node, preserving other message properties

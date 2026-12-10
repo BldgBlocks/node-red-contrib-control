@@ -47,7 +47,7 @@
         icon: "font-awesome/fa-refresh",
         paletteLabel: "network point read",
         label: function() {
-            const id = this.pointId ? ` #${this.pointId}` : " (unconfigured)";
+            const id = (this.pointId !== undefined && this.pointId !== null && this.pointId !== "") ? ` #${this.pointId}` : " (unconfigured)";
             const bridgeName = this.bridgeNodeId ? ` → ${RED.nodes.node(this.bridgeNodeId)?.name || "bridge"}` : "";
             return this.name ? `${this.name}${id}${bridgeName}` : `network point read${id}${bridgeName}`;
         },
