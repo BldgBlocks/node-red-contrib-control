@@ -51,11 +51,10 @@ module.exports = function(RED) {
                         node.period = value;
                         utils.setStatusOK(node, `period: ${node.period.toFixed(2)}`);
                         if (intervalId) {
+                            // Restart the interval with the new period, but preserve
+                            // the current output state (don't force it back to true).
                             clearInterval(intervalId);
-                            node.state = true;
                             const halfPeriodMs = (node.period * 1000) / 2;
-                            send({ payload: node.state });
-                            utils.setStatusChanged(node, `out: ${node.state}`);
                             intervalId = setInterval(() => {
                                 node.state = !node.state;
                                 send({ payload: node.state });

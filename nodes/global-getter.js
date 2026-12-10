@@ -125,16 +125,16 @@ module.exports = function(RED) {
         function subscribeWithRetry() {
             function attempt() {
                 if (closed) return;
+                if (establishListener()) {
+                    retryCount = 0;
+                    return;
+                }
                 if (retryCount >= maxRetries) {
                     utils.sendError(node, null, null, "Connection failed");
                     return;
                 }
-                if (establishListener()) {
-                    retryCount = 0;
-                    return; 
-                }
+                retryTimeout = setTimeout(attempt, retryDelays[retryCount + 1]);
                 retryCount++;
-                retryTimeout = setTimeout(attempt, retryDelays[Math.min(retryCount, maxRetries - 1)]);
             }
             retryTimeout = setTimeout(attempt, retryDelays[0]);
         }

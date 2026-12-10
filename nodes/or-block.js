@@ -19,11 +19,13 @@ module.exports = function(RED) {
         utils.setStatusOK(node, `slots: ${node.slots}, mode: ${node.operationMode}`);
 
         // Initialize logic fields
+        // Debounce: suppress consecutive identical outputs within this window.
+        // 0 disables debouncing. Configurable via the editor field.
+        node.debounceMs = utils.int(config.debounceMs, 500);
         let lastResult = null;
         let lastInputs = node.inputs.slice();
         let lastOutputTime = 0;           // Track last output timestamp for debounce
         let lastOutputValue = undefined;  // Track last output value for duplicate suppression
-        const DEBOUNCE_MS = 500;          // Debounce period in milliseconds
 
         node.on("input", function(msg, send, done) {
             send = send || function() { node.send.apply(node, arguments); };
@@ -63,6 +65,43 @@ module.exports = function(RED) {
                     if (done) done();
                     return;
                 }
+
+                // Family-convention contexts: reset and slots
+                if (msg.context === "reset") {
+                    const boolVal = utils.validateBoolean(msg.payload);
+                    if (!boolVal.valid) {
+                        utils.setStatusError(node, boolVal.error);
+                        if (done) done();
+                        return;
+                    }
+                    if (boolVal.value === true) {
+                        node.inputs = Array(node.slots).fill(false);
+                        lastResult = null;
+                        lastInputs = node.inputs.slice();
+                        lastOutputTime = 0;
+                        lastOutputValue = undefined;
+                        utils.setStatusOK(node, "state reset");
+                    }
+                    if (done) done();
+                    return;
+                } else if (msg.context === "slots") {
+                    const slotCheck = utils.validateSlotCount(msg.payload);
+                    if (!slotCheck.valid) {
+                        utils.setStatusError(node, slotCheck.error);
+                        if (done) done();
+                        return;
+                    }
+                    node.slots = slotCheck.slots;
+                    node.inputs = Array(node.slots).fill(false);
+                    lastResult = null;
+                    lastInputs = node.inputs.slice();
+                    lastOutputTime = 0;
+                    lastOutputValue = undefined;
+                    utils.setStatusOK(node, `slots: ${node.slots}`);
+                    if (done) done();
+                    return;
+                }
+
                 const slotVal = utils.validateSlotIndex(msg.context, node.slots);
                 if (!slotVal.valid) {
                     utils.setStatusWarn(node, "unknown context");
@@ -89,11 +128,11 @@ module.exports = function(RED) {
                     const now = Date.now();
                     const timeSinceLastOutput = now - lastOutputTime;
                     const isSameOutput = result === lastOutputValue;
-                    const shouldSuppress = isSameOutput && timeSinceLastOutput < DEBOUNCE_MS;
+                    const shouldSuppress = node.debounceMs > 0 && isSameOutput && timeSinceLastOutput < node.debounceMs;
                     
                     if (shouldSuppress) {
                         // Same output within debounce window - don't send, just update status
-                        utils.setStatusUnchanged(node, statusText);
+                        utils.setStatusUnchanged(node, `${statusText} (debouncing)`);
                     } else {
                         // Different output or debounce period expired - send it
                         if (isUnchanged) {

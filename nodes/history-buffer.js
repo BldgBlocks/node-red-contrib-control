@@ -34,6 +34,7 @@ module.exports = function(RED) {
         let liveBuffer = [];                    // Accumulate points since last commit to BUFFER_FILE
         let commitTimer = null;
         let pruneTimer = null;
+        let startupTimer = null;
         let messageCount = 0;                   // Total messages received
         let activeBufferCount = 0;              // Messages in current buffer file (resets on rotate)
         let cachedChunkCount = 0;               // Cached count of historical files
@@ -231,7 +232,11 @@ module.exports = function(RED) {
 
             isInitializing = false;
             cachedChunkCount = fileCount;
-            
+
+            // If the node was closed while initialization was running,
+            // don't start new timers that would leak.
+            if (node._closed) return;
+
             startCommitTimer();
             startPruneTimer();
 
@@ -440,6 +445,8 @@ module.exports = function(RED) {
         // Shutdown
         // =====================================================================
         node.on('close', function(done) {
+            node._closed = true;
+            if (startupTimer) clearTimeout(startupTimer);
             if (commitTimer) clearInterval(commitTimer);
             if (pruneTimer) clearInterval(pruneTimer);
 
@@ -460,7 +467,8 @@ module.exports = function(RED) {
         });
 
         // Start
-        setTimeout(() => {
+        startupTimer = setTimeout(() => {
+            startupTimer = null;
             initializeFromFiles();
         }, STARTUP_DELAY_MS);
     }

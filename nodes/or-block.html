@@ -18,6 +18,10 @@
         <label for="node-input-outputProperty" title="Message property to write the result to"><i class="fa fa-arrow-right"></i> Output Property</label>
         <input type="text" id="node-input-outputProperty" placeholder="payload">
     </div>
+    <div class="form-row">
+        <label for="node-input-debounceMs" title="Debounce period in milliseconds. Suppresses repeated identical outputs within this window. Set 0 to disable."><i class="fa fa-clock-o"></i> Debounce (ms)</label>
+        <input type="number" id="node-input-debounceMs" placeholder="500" min="0" step="100">
+    </div>
     <div id="node-input-mappings-row" class="form-row">
         <label><i class="fa fa-exchange"></i> Mappings</label>
         <ol id="node-input-mapping-container"></ol>
@@ -41,12 +45,19 @@
                 value: 2,
                 required: true,
                 validate: function(v) {
-                    const num = parseFloat(v, 10);
-                    return !isNaN(num) && num >= 2;
+                    const n = parseInt(v, 10);
+                    return !isNaN(n) && n >= 2;
                 }
             },
             operationMode: { value: "map" },
             outputProperty: { value: "payload", required: true },
+            debounceMs: {
+                value: 500,
+                validate: function(v) {
+                    const n = parseInt(v, 10);
+                    return !isNaN(n) && n >= 0;
+                }
+            },
             mappings: { value: [] }
         },
         inputs: 1,
@@ -71,6 +82,10 @@
 
             if (!node.outputProperty || !node.outputProperty.trim()) {
                 $("#node-input-outputProperty").val("payload");
+            }
+
+            if (node.debounceMs === undefined || node.debounceMs === null || isNaN(parseInt(node.debounceMs, 10))) {
+                $("#node-input-debounceMs").val(500);
             }
 
             function addMapping(mapping) {
@@ -151,6 +166,11 @@ Evaluates the logical OR of a fixed number of boolean inputs (`slots` ≥ 2, set
 In **Map message properties** mode, configure each incoming property and its virtual input number. Select **Negate** to invert that mapped boolean value. A message may update several mapped inputs, and multiple properties may map to the same input. Mappings are ordered by virtual input number, then alphabetically by property name. Mappings above the current slot count are retained for future use but do not affect output until the slot count includes them.
 
 In **Context (legacy)** mode, each slot is updated via `msg.context = "inX"` (for example, `"in1"`, `"in2"`) with `msg.payload` converted to boolean.
+
+This block also accepts family-wide contexts: `msg.context = "reset"` clears all slots and resets the debounce state, and `msg.context = "slots"` updates the slot count.
+
+### Debounce Behavior
+The OR block includes a built-in debounce: when the output value would remain the same as the previous output and the last output change happened within the **Debounce (ms)** window, the output is suppressed (status shows `(debouncing)`). Set the debounce window to `0` to disable debouncing.
 
 ### Status
 - Green (dot): Configuration update
