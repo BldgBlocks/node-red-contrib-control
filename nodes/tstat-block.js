@@ -85,30 +85,16 @@ module.exports = function(RED) {
         let modeChanged = false;
 
         // ====================================================================
-        // Typed-input evaluation helpers
+        // Typed-input evaluation helpers (shared implementations in utils.js)
         // ====================================================================
-        function evalNumeric(configValue, configType, fallback, msg) {
-            return utils.evaluateNodeProperty(configValue, configType, node, msg)
-                .then(val => { const n = parseFloat(val); return isNaN(n) ? fallback : n; })
-                .catch(() => fallback);
-        }
+        const evalNumeric = (configValue, configType, fallback, msg) =>
+            utils.evalNumeric(configValue, configType, fallback, msg, node);
 
-        function evalBool(configValue, configType, fallback, msg) {
-            return utils.evaluateNodeProperty(configValue, configType, node, msg)
-                .then(val => {
-                    if (typeof val === "boolean") return val;
-                    if (val === "true") return true;
-                    if (val === "false") return false;
-                    return fallback;
-                })
-                .catch(() => fallback);
-        }
+        const evalBool = (configValue, configType, fallback, msg) =>
+            utils.evalBool(configValue, configType, fallback, msg, node);
 
-        function evalEnum(configValue, configType, allowed, fallback, msg) {
-            return utils.evaluateNodeProperty(configValue, configType, node, msg)
-                .then(val => allowed.includes(val) ? val : fallback)
-                .catch(() => fallback);
-        }
+        const evalEnum = (configValue, configType, allowed, fallback, msg) =>
+            utils.evalEnum(configValue, configType, allowed, fallback, msg, node);
 
         function computeThresholds(anticipatorValue) {
             if (node.algorithm === "single") {

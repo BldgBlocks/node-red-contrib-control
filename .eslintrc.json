@@ -1,0 +1,24 @@
+{
+  "env": {
+    "node": true,
+    "es2022": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2022,
+    "sourceType": "script"
+  },
+  "rules": {
+    "no-unused-vars": ["warn", { "args": "none", "caughtErrors": "none" }],
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "LogicalExpression[operator='||'] > UnaryExpression[operator='parseFloat']",
+        "message": "Avoid `parseFloat(x) || fallback` — a legitimate 0 is clobbered. Use utils.num(x, fallback) instead."
+      },
+      {
+        "selector": "LogicalExpression[operator='||'] > CallExpression[callee.name='parseInt']",
+        "message": "Avoid `parseInt(x) || fallback` — a legitimate 0 is clobbered. Use utils.int(x, fallback) instead."
+      }
+    ]
+  }
+}

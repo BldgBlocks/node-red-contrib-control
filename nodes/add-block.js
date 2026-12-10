@@ -58,14 +58,8 @@ module.exports = function(RED) {
                 return;
             }
 
-            if (!msg.hasOwnProperty("context")) {
-                utils.setStatusError(node, "missing context");
-                if (done) done();
-                return;
-            }
-
-            if (!msg.hasOwnProperty("payload")) {
-                utils.setStatusError(node, "missing payload");
+            const tagged = utils.validateTaggedMsg(node, msg);
+            if (!tagged.valid) {
                 if (done) done();
                 return;
             }

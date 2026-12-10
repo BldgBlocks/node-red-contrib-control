@@ -300,6 +300,94 @@ module.exports = function(RED) {
     }
 
     /**
+     * Validate a "tagged" context message (msg.context + msg.payload pattern).
+     * Sets node status on failure so callers can simply return.
+     * @param {Object} node - The node instance
+     * @param {Object} msg - The message object
+     * @returns {Object} {valid: boolean, context: string|null, payload: *|null, error: string|null}
+     */
+    function validateTaggedMsg(node, msg) {
+        if (!msg || typeof msg !== 'object') {
+            setStatusError(node, "invalid message");
+            return { valid: false, context: null, payload: null, error: "invalid message" };
+        }
+        if (!msg.hasOwnProperty("context")) {
+            setStatusError(node, "missing context");
+            return { valid: false, context: null, payload: null, error: "missing context" };
+        }
+        if (typeof msg.context !== "string") {
+            setStatusError(node, "invalid context");
+            return { valid: false, context: null, payload: null, error: "invalid context" };
+        }
+        if (!msg.hasOwnProperty("payload")) {
+            setStatusError(node, `missing payload for ${msg.context}`);
+            return { valid: false, context: msg.context, payload: null, error: "missing payload" };
+        }
+        return { valid: true, context: msg.context, payload: msg.payload, error: null };
+    }
+
+    // ============================================================================
+    // Typed-input evaluation helpers
+    // ============================================================================
+    // Promise-based wrappers around evaluateNodeProperty with type coercion and
+    // fallback. These replace the per-node evalNumeric/evalBool/evalEnum copies
+    // that were duplicated across changeover-block, tstat-block, pid-block, etc.
+
+    /**
+     * Evaluate a config value and coerce to number, returning fallback on failure.
+     * @param {*} configValue - Raw config value
+     * @param {string} configType - Node-RED property type (e.g. "num", "msg.payload")
+     * @param {number} fallback - Value to return on failure
+     * @param {Object} [msg] - Message context for msg/jsonata types
+     * @param {Object} [node] - Node instance for flow/global types
+     * @returns {Promise<number>}
+     */
+    function evalNumeric(configValue, configType, fallback, msg, node) {
+        return evaluateNodeProperty(configValue, configType, node, msg)
+            .then(val => {
+                const n = parseFloat(val);
+                return isNaN(n) ? fallback : n;
+            })
+            .catch(() => fallback);
+    }
+
+    /**
+     * Evaluate a config value and coerce to boolean, returning fallback on failure.
+     * @param {*} configValue - Raw config value
+     * @param {string} configType - Node-RED property type
+     * @param {boolean} fallback - Value to return on failure
+     * @param {Object} [msg] - Message context for msg/jsonata types
+     * @param {Object} [node] - Node instance for flow/global types
+     * @returns {Promise<boolean>}
+     */
+    function evalBool(configValue, configType, fallback, msg, node) {
+        return evaluateNodeProperty(configValue, configType, node, msg)
+            .then(val => {
+                if (typeof val === "boolean") return val;
+                if (val === "true") return true;
+                if (val === "false") return false;
+                return fallback;
+            })
+            .catch(() => fallback);
+    }
+
+    /**
+     * Evaluate a config value and check membership in an allowed set.
+     * @param {*} configValue - Raw config value
+     * @param {string} configType - Node-RED property type
+     * @param {string[]} allowed - Allowed values
+     * @param {string} fallback - Value to return on failure
+     * @param {Object} [msg] - Message context for msg/jsonata types
+     * @param {Object} [node] - Node instance for flow/global types
+     * @returns {Promise<string>}
+     */
+    function evalEnum(configValue, configType, allowed, fallback, msg, node) {
+        return evaluateNodeProperty(configValue, configType, node, msg)
+            .then(val => allowed.includes(val) ? val : fallback)
+            .catch(() => fallback);
+    }
+
+    /**
      * Validate integer within range
      * @param {*} payload - The payload to validate
      * @param {Object} options - Validation options {min, max}
@@ -346,6 +434,10 @@ module.exports = function(RED) {
         setStatusBusy,
         MAX_SLOTS,
         validateSlotCount,
+        validateTaggedMsg,
+        evalNumeric,
+        evalBool,
+        evalEnum,
         validateMessage,
         validateNumericPayload,
         validateSlotIndex,

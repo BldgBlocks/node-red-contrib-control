@@ -16,8 +16,8 @@ module.exports = function(RED) {
         // ====================================================================
         // Configuration
         // ====================================================================
-        node.pointId = parseInt(config.pointId) || 0;
-        node.priority = parseInt(config.priority) || 16;  // Default to lowest priority
+        node.pointId = utils.int(config.pointId, 0);
+        node.priority = utils.int(config.priority, 16);  // Default to lowest priority
         node.inputProperty = config.inputProperty || "payload";
         node.bridgeNodeId = config.bridgeNodeId || "";
 

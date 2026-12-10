@@ -97,6 +97,8 @@ module.exports = function(RED) {
 
         // ====================================================================
         // Typed-input evaluation helpers
+        // NOTE: local variant — also accepts numeric 1/0 as true/false,
+        // which the shared utils.evalBool does not.
         // ====================================================================
         function evalBool(configValue, configType, fallback, msg) {
             return utils.evaluateNodeProperty(configValue, configType, node, msg)

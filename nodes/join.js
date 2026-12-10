@@ -10,7 +10,7 @@ module.exports = function(RED) {
         const node = this;
         
         // Get configuration from the UI
-        node.targetCount = parseInt(config.count) || 4;
+        node.targetCount = utils.int(config.count, 4);
         node.outputMode = config.outputMode === "trigger" ? "trigger" : "immediate";
         node.triggerContext = "trigger";
         
