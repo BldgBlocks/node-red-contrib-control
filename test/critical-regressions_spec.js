@@ -150,7 +150,9 @@ describe("critical control regressions", function() {
         helper.load(triangleWaveNode, flow, function() {
             const node = helper.getNode("n1");
             const output = helper.getNode("out");
-            node.lastExecution = Date.now() - 5000;
+            // Simulate half a period (5s) having elapsed since the last tick.
+            // The wave engine keeps its timing state on the node as _waveEngine.
+            node._waveEngine.lastExecution = Date.now() - 5000;
             const message = waitForMessage(output);
 
             node.receive({ payload: true });

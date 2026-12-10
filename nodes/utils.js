@@ -413,6 +413,162 @@ module.exports = function(RED) {
         return { valid: true, value, error: null };
     }
 
+    /**
+     * Shared phase engine for the wave blocks (sine, triangle, sawtooth).
+     * Owns limits/period/phase state, context handling, and time-based
+     * phase advancement. Each block supplies a shape function mapping
+     * phase [0,1) to a normalized value [0,1].
+     *
+     * @param {Object} node - Node-RED node instance
+     * @param {Object} config - Node config (lowerLimit, upperLimit, period, periodUnits)
+     * @param {function(number): number} shapeFn - maps phase [0,1) to [0,1]
+     * @returns {Object} engine with handleContext(msg) and tick() methods
+     */
+    function createWaveEngine(node, config, shapeFn) {
+        const engine = {
+            lowerLimit: parseFloat(config.lowerLimit),
+            upperLimit: parseFloat(config.upperLimit),
+            period: num(config.period, 10) * (config.periodUnits === "minutes" ? 60000 : config.periodUnits === "seconds" ? 1000 : 1),
+            periodUnits: config.periodUnits || "seconds",
+            lastExecution: Date.now(),
+            phase: 0
+        };
+
+        function validateLimits() {
+            if (isNaN(engine.lowerLimit) || isNaN(engine.upperLimit) || !isFinite(engine.lowerLimit) || !isFinite(engine.upperLimit)) {
+                engine.lowerLimit = 0;
+                engine.upperLimit = 100;
+                setStatusError(node, "invalid limits");
+            } else if (engine.lowerLimit > engine.upperLimit) {
+                engine.upperLimit = engine.lowerLimit;
+                setStatusError(node, "invalid limits");
+            }
+        }
+
+        function validatePeriod() {
+            if (isNaN(engine.period) || engine.period <= 0 || !isFinite(engine.period)) {
+                engine.period = 10000;
+                engine.periodUnits = "milliseconds";
+                setStatusError(node, "invalid period");
+            }
+        }
+
+        validateLimits();
+        validatePeriod();
+
+        /**
+         * Handle a tagged context message. Returns true if the message was
+         * a context message (handled or error reported), false otherwise.
+         */
+        engine.handleContext = function(msg, send, done) {
+            if (!msg.hasOwnProperty("payload")) {
+                setStatusError(node, `missing payload for ${msg.context}`);
+                if (done) done();
+                return true;
+            }
+            if (typeof msg.context !== "string") {
+                setStatusError(node, "invalid context");
+                if (done) done();
+                return true;
+            }
+            if (msg.context === "reset") {
+                const boolVal = validateBoolean(msg.payload);
+                if (!boolVal.valid) {
+                    setStatusError(node, boolVal.error);
+                    if (done) done();
+                    return true;
+                }
+                if (boolVal.value === true) {
+                    engine.phase = 0;
+                    engine.lastExecution = Date.now();
+                    setStatusOK(node, "phase reset");
+                }
+                if (done) done();
+                return true;
+            }
+            const value = parseFloat(msg.payload);
+            if (isNaN(value) || !isFinite(value)) {
+                setStatusError(node, `invalid ${msg.context}`);
+                if (done) done();
+                return true;
+            }
+            switch (msg.context) {
+                case "lowerLimit":
+                    engine.lowerLimit = value;
+                    if (engine.lowerLimit > engine.upperLimit) {
+                        engine.upperLimit = engine.lowerLimit;
+                        setStatusOK(node, `lower: ${engine.lowerLimit.toFixed(2)}, upper adjusted to ${engine.upperLimit.toFixed(2)}`);
+                    } else {
+                        setStatusOK(node, `lower: ${engine.lowerLimit.toFixed(2)}`);
+                    }
+                    break;
+                case "upperLimit":
+                    engine.upperLimit = value;
+                    if (engine.upperLimit < engine.lowerLimit) {
+                        engine.lowerLimit = engine.upperLimit;
+                        setStatusOK(node, `upper: ${engine.upperLimit.toFixed(2)}, lower adjusted to ${engine.lowerLimit.toFixed(2)}`);
+                    } else {
+                        setStatusOK(node, `upper: ${engine.upperLimit.toFixed(2)}`);
+                    }
+                    break;
+                case "period": {
+                    const multiplier = msg.units === "minutes" ? 60000 : msg.units === "seconds" ? 1000 : 1;
+                    const periodMs = value * multiplier;
+                    if (periodMs <= 0) {
+                        setStatusError(node, "invalid period");
+                        if (done) done();
+                        return true;
+                    }
+                    engine.period = periodMs;
+                    engine.periodUnits = msg.units || "milliseconds";
+                    setStatusOK(node, `period: ${engine.period.toFixed(2)} ms`);
+                    break;
+                }
+                default:
+                    setStatusWarn(node, "unknown context");
+                    if (done) done("Unknown context");
+                    return true;
+            }
+            if (done) done();
+            return true;
+        };
+
+        /**
+         * Advance phase by elapsed time and compute the wave output value.
+         * Preserves the incoming message (only payload is overwritten).
+         */
+        engine.tick = function(msg, send) {
+            const now = Date.now();
+            const deltaTime = (now - engine.lastExecution) / 1000; // Seconds
+            engine.lastExecution = now;
+
+            if (engine.period <= 0) {
+                setStatusOK(node, `out: ${engine.lowerLimit.toFixed(2)}, phase: ${engine.phase.toFixed(2)}`);
+                msg.payload = engine.lowerLimit;
+                send(msg);
+                return;
+            }
+
+            engine.phase = (engine.phase + deltaTime / (engine.period / 1000)) % 1;
+
+            const amplitude = engine.upperLimit - engine.lowerLimit;
+            const value = engine.lowerLimit + amplitude * shapeFn(engine.phase);
+
+            setStatusOK(node, `out: ${value.toFixed(2)}, phase: ${engine.phase.toFixed(2)}`);
+            msg.payload = value;
+            send(msg);
+        };
+
+        return engine;
+    }
+
+    // Wave shape functions: phase [0,1) -> normalized [0,1]
+    const waveShapes = {
+        sine: phase => (Math.sin(2 * Math.PI * phase) + 1) / 2,
+        triangle: phase => phase < 0.5 ? 2 * phase : 2 * (1 - phase),
+        sawtooth: phase => phase
+    };
+
     // Usage:
     // const utils = require('./utils')(RED);
 
@@ -444,6 +600,8 @@ module.exports = function(RED) {
         validateBoolean,
         validateIntRange,
         registerRegistryNode,
-        lookupPointMetadata
+        lookupPointMetadata,
+        createWaveEngine,
+        waveShapes
     };
 }

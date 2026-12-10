@@ -52,8 +52,9 @@
 Generates a sawtooth wave output scaled to a configurable range.
 
 ### Inputs
-: context (string) : Configures settings (`"lowerLimit"`, `"upperLimit"`, `"period"`). Unmatched values trigger error.
+: context (string) : Configures settings (`"lowerLimit"`, `"upperLimit"`, `"period"`) or `"reset"`. Unmatched values trigger error.
 : payload (number) : Config value for lowerLimit, upperLimit, or period.
+: payload (boolean) : `true` for `"reset"` to restart the phase from 0.
 : units (string, optional) : Units for period.
 : Any input triggers wave output.
 
