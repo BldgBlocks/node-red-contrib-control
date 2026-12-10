@@ -66,13 +66,22 @@ This library follows a **hybrid** error-handling approach, chosen to keep the ed
 - In `oneditprepare`, always apply fallbacks for missing/invalid saved values (e.g., `if (node.debounceMs === undefined || isNaN(parseInt(node.debounceMs, 10))) { $("#node-input-debounceMs").val(500); }`) so nodes edited from older flows still behave.
 - Keep help text honest: document debounce behavior, reset semantics, and status meanings.
 
-## Tests
+## Tests and Verification
+
+### Automated Tests
 
 - One spec file per node: `test/<node-name>_spec.js`.
 - Use the helpers in `test/test-helpers.js`: `buildFlow(type, config, id, outputs)`, `waitForMessage`, `collectMessages`, `sendTagged`, `sendPayload`, `expectNoMessage`, `wait`.
 - For multi-output nodes, listen on the correct output helper (e.g., `helper.getNode("out2")`).
 - Call `await helper.unload()` to trigger node `close` handlers when testing cleanup.
 - Aim for behavior tests, not implementation tests: what the node emits and what status it shows.
+
+### Proof Flows
+
+- **Proof flows** live in `examples/proofs/` and demonstrate node behavior through importable Node-RED flows.
+- Unlike automated tests (which verify code correctness), proof flows provide visual verification and can be used by agents to observe behavior in a live runtime.
+- See `examples/proofs/README.md` for the proof flow strategy and `VERIFICATION_PLAN.md` for the full verification approach.
+- When adding a new node, consider creating a proof flow to demonstrate its behavior.
 
 ## Pull Requests
 
