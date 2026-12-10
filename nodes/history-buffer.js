@@ -10,7 +10,7 @@ module.exports = function(RED) {
 
         // Configuration
         node.name = config.name;
-        node.bufferHours = parseFloat(config.bufferHours) || 3;
+        node.bufferHours = utils.num(config.bufferHours, 3);
 
         // Validate configuration
         if (isNaN(node.bufferHours) || node.bufferHours < 0.01 || node.bufferHours > 24) {

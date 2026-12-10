@@ -10,7 +10,7 @@ module.exports = function(RED) {
         node.name = config.name;
         node.lowerLimit = parseFloat(config.lowerLimit);
         node.upperLimit = parseFloat(config.upperLimit);
-        node.period = (parseFloat(config.period) || 10) * (config.periodUnits === "minutes" ? 60000 : config.periodUnits === "seconds" ? 1000 : 1);
+        node.period = utils.num(config.period, 10) * (config.periodUnits === "minutes" ? 60000 : config.periodUnits === "seconds" ? 1000 : 1);
         node.periodUnits = config.periodUnits || "seconds";
         node.lastExecution = Date.now();
         node.phase = 0;

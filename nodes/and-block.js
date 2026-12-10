@@ -6,8 +6,9 @@ module.exports = function(RED) {
         const node = this;
         
         // Initialize state
-        node.inputs = Array(parseInt(config.slots) || 2).fill(false);
-        node.slots = parseInt(config.slots);
+        const initialSlots = utils.validateSlotCount(config.slots);
+        node.slots = initialSlots.valid ? initialSlots.slots : 2;
+        node.inputs = Array(node.slots).fill(false);
         node.operationMode = config.operationMode === "map" ? "map" : "context";
         node.outputProperty = typeof config.outputProperty === "string" && config.outputProperty.trim() ? config.outputProperty.trim() : "payload";
         node.mappings = Array.isArray(config.mappings) ? config.mappings.filter(mapping => {

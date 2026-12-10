@@ -6,10 +6,11 @@ module.exports = function(RED) {
         const node = this;
 
         // Initialize runtime state
-        // Initialize state
+        // Initialize state (clamped to 1..MAX_SLOTS; fallback 2 for invalid)
         node.name = config.name;
-        node.slots = parseInt(config.slots, 10);
-        node.inputs = Array(parseInt(config.slots, 10) || 2).fill(0);
+        const initialSlots = utils.validateSlotCount(config.slots);
+        node.slots = initialSlots.valid ? initialSlots.slots : 2;
+        node.inputs = Array(node.slots).fill(0);
         node.switch = 1;
 
         node.on("input", function(msg, send, done) {

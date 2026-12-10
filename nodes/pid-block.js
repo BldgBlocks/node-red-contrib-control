@@ -84,15 +84,13 @@ module.exports = function(RED) {
         let storekp = parseFloat(config.kp) || 0;
         let storeki = parseFloat(config.ki) || 0;
         let storekd = parseFloat(config.kd) || 0;
-        let storesetpoint = parseFloat(config.setpoint) || 0;
-        let storedeadband = parseFloat(config.deadband) || 0;
         let storeOutMin = optionalNumber(config.outMin);
         let storeOutMax = optionalNumber(config.outMax);
-        let storemaxChange = parseFloat(config.maxChange) || 0;
-        let storerun = !!config.run;  // convert to boolean
 
         // Integral constraint bounds - prevents integral wind-up
         // minInt/maxInt = output limits * (Kp * Ki) to keep integral gain in bounds
+        // Note: storeOutMin/storeOutMax are already null-normalized by optionalNumber(),
+        // so a legitimate 0 limit is preserved (no `||` clobbering here).
         let kpkiConst = storekp * storeki;
         let minInt = kpkiConst === 0 ? 0 : (storeOutMin === null ? -Infinity : storeOutMin) * kpkiConst;
         let maxInt = kpkiConst === 0 ? 0 : (storeOutMax === null ? Infinity : storeOutMax) * kpkiConst;
@@ -588,9 +586,17 @@ module.exports = function(RED) {
             if (node.ki !== 0) {
                 // Add this interval's error contribution to accumulated error
                 node.errorSum += interval * error;
-                // Clamp integral to prevent wind-up (integrator saturation)
-                // Keeps errorSum within limits based on output range and gains
-                node.errorSum = Math.min(Math.max(node.errorSum, minInt / (node.kp * node.ki || 1)), maxInt / (node.kp * node.ki || 1));
+                // Clamp integral to prevent wind-up (integrator saturation).
+                // minInt/maxInt are scaled by the *configured* kp*ki, but gains can
+                // change at runtime, so divide by the *current* |kp*ki| to keep the
+                // integral's contribution (kp*ki*errorSum) within the output range.
+                // When kp*ki is 0 the guard above already skipped this branch only
+                // for ki=0; kp=0 with ki!=0 yields product 0, so fall back to 1
+                // (bounds collapse to 0 when kpkiConst is 0, pinning errorSum to 0,
+                // which is correct since the integral contributes nothing).
+                const product = node.kp * node.ki;
+                const divisor = product === 0 ? 1 : product;
+                node.errorSum = Math.min(Math.max(node.errorSum, minInt / divisor), maxInt / divisor);
             }
 
             // ================================================================

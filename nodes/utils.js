@@ -41,7 +41,8 @@ module.exports = function(RED) {
     }
 
     function sendError(node, msg, done, text, pointId = null) {
-        node.status({ fill: "red", shape: "dot", text: text });
+        // Match setStatusError convention: red ring
+        node.status({ fill: "red", shape: "ring", text: text });
         
         // Only attempt to send if a message object exists
         if (msg) {
@@ -142,6 +143,51 @@ module.exports = function(RED) {
 
     function setStatusBusy(node, text = "busy - dropped msg") {
         node.status({ fill: "yellow", shape: "ring", text });
+    }
+
+    // ============================================================================
+    // Numeric Parsing Helpers
+    // ============================================================================
+    // IMPORTANT: Never use `parseFloat(x) || fallback` — a legitimate value of 0
+    // is falsy and would be clobbered by the fallback. Use these helpers instead.
+
+    /**
+     * Parse a float, returning fallback for NaN/undefined/null (0 is preserved).
+     * @param {*} v - Value to parse
+     * @param {number} fallback - Value to return if parsing fails
+     * @returns {number}
+     */
+    function num(v, fallback) {
+        const n = parseFloat(v);
+        return isNaN(n) ? fallback : n;
+    }
+
+    /**
+     * Parse an integer, returning fallback for NaN/undefined/null (0 is preserved).
+     * @param {*} v - Value to parse
+     * @param {number} fallback - Value to return if parsing fails
+     * @returns {number}
+     */
+    function int(v, fallback) {
+        const n = parseInt(v, 10);
+        return isNaN(n) ? fallback : n;
+    }
+
+    // Upper bound for dynamic slot allocation. Prevents a malformed message
+    // (e.g., {context:"slots", payload: 1e9}) from allocating a huge array.
+    const MAX_SLOTS = 64;
+
+    /**
+     * Validate a requested slot count for "slots" context messages.
+     * @param {*} v - Requested slot count
+     * @returns {Object} {valid: boolean, slots: number|null, error: string|null}
+     */
+    function validateSlotCount(v) {
+        const n = parseInt(v, 10);
+        if (isNaN(n) || n < 1 || n > MAX_SLOTS) {
+            return { valid: false, slots: null, error: `invalid slots (1-${MAX_SLOTS})` };
+        }
+        return { valid: true, slots: n, error: null };
     }
 
     // ============================================================================
@@ -285,6 +331,8 @@ module.exports = function(RED) {
     return {
         requiresEvaluation,
         evaluateNodeProperty,
+        num,
+        int,
         sendError,
         sendSuccess,
         getGlobalState,
@@ -296,6 +344,8 @@ module.exports = function(RED) {
         setStatusError,
         setStatusWarn,
         setStatusBusy,
+        MAX_SLOTS,
+        validateSlotCount,
         validateMessage,
         validateNumericPayload,
         validateSlotIndex,

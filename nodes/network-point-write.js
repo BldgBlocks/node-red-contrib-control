@@ -24,10 +24,42 @@ module.exports = function(RED) {
         // ====================================================================
         // State tracking
         // ====================================================================
-        let pendingWrite = null;
+        let pendingWrite = null;       // requestId of the in-flight write
         let lastWriteTime = null;
         let lastWriteValue = null;
         let requestSequence = 0;
+        let writeTimeout = null;       // Timeout guard for lost responses
+
+        const WRITE_TIMEOUT_MS = 10000;
+
+        // Clear any in-flight write timeout
+        function clearWriteTimeout() {
+            if (writeTimeout) {
+                clearTimeout(writeTimeout);
+                writeTimeout = null;
+            }
+        }
+
+        // Start a timeout that fails the pending write if no response arrives
+        function startWriteTimeout(requestId) {
+            clearWriteTimeout();
+            writeTimeout = setTimeout(() => {
+                writeTimeout = null;
+                if (pendingWrite !== requestId) return;  // Already resolved
+                pendingWrite = null;
+                const errorText = `Write timeout for point #${node.pointId} (no response after ${WRITE_TIMEOUT_MS}ms)`;
+                utils.setStatusError(node, `#${node.pointId}: write timeout`);
+                node.error(errorText);
+                node.send({
+                    payload: lastWriteValue,
+                    pointId: node.pointId,
+                    priority: node.priority,
+                    action: "writeError",
+                    error: "timeout",
+                    timestamp: Date.now()
+                });
+            }, WRITE_TIMEOUT_MS);
+        }
 
         // ====================================================================
         // Helper: Get status text
@@ -46,9 +78,12 @@ module.exports = function(RED) {
             // Only process responses for this node
             if (response.sourceNodeId !== node.id) return;
             if (response.pointId !== node.pointId) return;
-            if (response.requestId !== pendingWrite) return;
+            // Correlate strictly by requestId so rapid writes to the same point
+            // cannot cross-correlate responses.
+            if (!pendingWrite || response.requestId !== pendingWrite) return;
 
             pendingWrite = null;
+            clearWriteTimeout();
 
             if (response.error) {
                 const errorText = `Write failed for point #${node.pointId}: ${response.error}`;
@@ -141,6 +176,7 @@ module.exports = function(RED) {
                     const requestId = `${node.id}-${Date.now()}-${++requestSequence}`;
                     pendingWrite = requestId;
                     lastWriteValue = null;
+                    startWriteTimeout(requestId);
 
                     utils.setStatusWarn(node, `#${node.pointId} @${node.priority}: releasing...`);
 
@@ -193,6 +229,7 @@ module.exports = function(RED) {
             // Generate unique request ID
             const requestId = `${node.id}-${Date.now()}-${++requestSequence}`;
             pendingWrite = requestId;
+            startWriteTimeout(requestId);
 
             // Show pending status
             utils.setStatusWarn(node, `#${node.pointId} @${node.priority}: writing ${writeValue}...`);
@@ -215,6 +252,7 @@ module.exports = function(RED) {
         // ====================================================================
         node.on("close", function(done) {
             RED.events.removeListener("pointWrite:response", responseHandler);
+            clearWriteTimeout();
             pendingWrite = null;
             done();
         });

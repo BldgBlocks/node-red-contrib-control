@@ -5,7 +5,8 @@ module.exports = function(RED) {
         RED.nodes.createNode(this, config);
         const node = this;
 
-        node.slots = parseInt(config.slots, 10) || 2;
+        const initialSlots = utils.validateSlotCount(config.slots);
+        node.slots = initialSlots.valid ? initialSlots.slots : 2;
         node.inputs = Array(node.slots).fill(null);
         node.mode = config.mode === "maximum" ? "maximum" : "minimum";
         node.operationMode = config.operationMode === "context" ? "context" : "map";

@@ -8,7 +8,8 @@ module.exports = function(RED) {
         node.mode = ["min", "max", "minmax", "select-min", "select-max", "minimum", "maximum"].includes(config.mode) ? config.mode : "minmax";
         node.isSelector = ["select-min", "select-max", "minimum", "maximum"].includes(node.mode);
         node.selectorMode = ["select-max", "maximum"].includes(node.mode) ? "maximum" : "minimum";
-        node.slots = Math.max(2, parseInt(config.slots, 10) || 2);
+        const initialSlots = utils.validateSlotCount(config.slots);
+        node.slots = Math.max(2, Math.min(initialSlots.valid ? initialSlots.slots : 2, utils.MAX_SLOTS));
         node.inputs = Array(node.slots).fill(null);
         node.operationMode = config.operationMode === "map" ? "map" : "context";
         node.outputProperty = typeof config.outputProperty === "string" && config.outputProperty.trim() ? config.outputProperty.trim() : "payload";

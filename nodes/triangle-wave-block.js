@@ -114,6 +114,8 @@ module.exports = function(RED) {
             node.phase = (node.phase + deltaTime / (node.period / 1000)) % 1;
 
             // Triangle wave calculation
+            // triangleValue spans [0,1]; amplitude is the full range, so the
+            // output covers [lowerLimit, upperLimit] completely.
             const triangleValue = node.phase < 0.5 ? 2 * node.phase : 2 * (1 - node.phase);
             const amplitude = node.upperLimit - node.lowerLimit;
             const value = node.lowerLimit + amplitude * triangleValue;

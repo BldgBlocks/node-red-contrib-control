@@ -82,26 +82,11 @@ module.exports = function(RED) {
                 // Release, all synchronous from here on
                 node.isBusy = false;
             }
-            
-            // Update typed-input properties if needed
-            try {           
-                if (utils.requiresEvaluation(config.upperLimitType)) {
-                    node.upperLimit = parseFloat(RED.util.evaluateNodeProperty( config.upperLimit, config.upperLimitType, node, msg ));
-                }
-                if (utils.requiresEvaluation(config.lowerLimitType)) {
-                    node.lowerLimit = parseFloat(RED.util.evaluateNodeProperty( config.lowerLimit, config.lowerLimitType, node, msg ));
-                }
-                if (utils.requiresEvaluation(config.upperLimitThresholdType)) {
-                    node.upperLimitThreshold = parseFloat(RED.util.evaluateNodeProperty( config.upperLimitThreshold, config.upperLimitThresholdType, node, msg ));
-                }
-                if (utils.requiresEvaluation(config.lowerLimitThresholdType)) {
-                    node.lowerLimitThreshold = parseFloat(RED.util.evaluateNodeProperty( config.lowerLimitThreshold, config.lowerLimitThresholdType, node, msg ));
-                }
-            } catch (err) {
-                node.error(`Error evaluating properties: ${err.message}`);
-                if (done) done();
-                return;
-            }
+
+            // Note: typed-input properties were already resolved above via the
+            // async Promise.all block. A second synchronous re-evaluation was
+            // removed because the sync API cannot resolve flow/global store
+            // types and would silently overwrite the correct async results.
 
             if (msg.hasOwnProperty("context")) {
                 if (msg.context === "upperLimitThreshold") {

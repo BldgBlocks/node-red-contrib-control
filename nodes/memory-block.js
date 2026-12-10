@@ -17,8 +17,16 @@ module.exports = function(RED) {
         node.writeOnUpdate = config.writeOnUpdate === true;
         node.storedMsg = null;
 
-        // Resolve typed inputs
-        node.writePeriod = parseFloat(RED.util.evaluateNodeProperty( config.writePeriod, config.writePeriodType, node ));
+        // Resolve typed inputs (msg is unavailable at construction time; static
+        // types resolve fine, msg/jsonata types are re-evaluated per-message below)
+        node.writePeriod = RED.util.evaluateNodeProperty( config.writePeriod, config.writePeriodType, node, null, (err, result) => {
+            if (err) {
+                utils.setStatusError(node, "invalid writePeriod");
+                return;
+            }
+            const n = parseFloat(result);
+            node.writePeriod = isNaN(n) ? 5000 : n;
+        });
 
         // File path for persistent storage
         const filePath = path.join(RED.settings.userDir, `memory-${node.id}.json`);
@@ -111,17 +119,14 @@ module.exports = function(RED) {
                 }
                 const payloadStr = msg[node.transferProperty] != null ? String(msg[node.transferProperty]).substring(0, 20) : "null";
                 if (node.writeOnUpdate) {
-                    // Write directly to file, do not store in memory
-                    try {
-                        fs.writeFile(filePath, JSON.stringify(msg)).catch(err => {
-                            utils.setStatusError(node, "file error");
-                            node.error("Failed to save message: " + err.message);
-                        });
-                        utils.setStatusOK(node, `updated: ${payloadStr}`);
-                    } catch (err) {
+                    // Write directly to file, do not store in memory.
+                    // fs.writeFile is promise-based; errors are handled via .catch()
+                    // (a sync try/catch cannot catch async rejections).
+                    fs.writeFile(filePath, JSON.stringify(msg)).catch(err => {
                         utils.setStatusError(node, "file error");
                         node.error("Failed to save message: " + err.message);
-                    }
+                    });
+                    utils.setStatusOK(node, `updated: ${payloadStr}`);
                 } else {
                     // Original behavior: store in memory and context, delay write
                     node.storedMsg = RED.util.cloneMessage(msg);
@@ -176,16 +181,11 @@ module.exports = function(RED) {
                     }
                     
                     if (node.writeOnUpdate) {
-                        // Write directly to file
-                        try {
-                            fs.writeFile(filePath, JSON.stringify({ [node.transferProperty]: value })).catch(err => {
-                                utils.setStatusError(node, "file error");
-                                node.error("Failed to save message: " + err.message);
-                            });
-                        } catch (err) {
+                        // Write directly to file (promise-based; .catch handles errors)
+                        fs.writeFile(filePath, JSON.stringify({ [node.transferProperty]: value })).catch(err => {
                             utils.setStatusError(node, "file error");
                             node.error("Failed to save message: " + err.message);
-                        }
+                        });
                     } else {
                         // Store in memory and context
                         node.storedMsg = { [node.transferProperty]: value };

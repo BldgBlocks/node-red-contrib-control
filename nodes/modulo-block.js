@@ -6,10 +6,11 @@ module.exports = function(RED) {
         const node = this;
 
         // Initialize runtime state
-        // Initialize state
+        // Initialize state (clamped to 1..MAX_SLOTS; fallback 2 for invalid)
         node.name = config.name;
-        node.slots = parseInt(config.slots);
-        node.inputs = Array(parseInt(config.slots) || 2).fill(1);
+        const initialSlots = utils.validateSlotCount(config.slots);
+        node.slots = initialSlots.valid ? initialSlots.slots : 2;
+        node.inputs = Array(node.slots).fill(1);
         node.lastResult = null;
         node.operationMode = config.operationMode === "map" ? "map" : "context";
         node.outputProperty = typeof config.outputProperty === "string" && config.outputProperty.trim() ? config.outputProperty.trim() : "payload";
@@ -100,16 +101,16 @@ module.exports = function(RED) {
             }
 
             if (msg.context === "slots") {
-                const newSlots = parseInt(msg.payload);
-                if (isNaN(newSlots) || newSlots < 1) {
-                    utils.setStatusError(node, "invalid slots");
+                const slotCheck = utils.validateSlotCount(msg.payload);
+                if (!slotCheck.valid) {
+                    utils.setStatusError(node, slotCheck.error);
                     if (done) done();
                     return;
                 }
-                node.slots = newSlots;
-                node.inputs = Array(newSlots).fill(1);
+                node.slots = slotCheck.slots;
+                node.inputs = Array(node.slots).fill(1);
                 node.lastResult = null;
-                utils.setStatusOK(node, `slots: ${newSlots}`);
+                utils.setStatusOK(node, `slots: ${node.slots}`);
                 if (done) done();
                 return;
             }
