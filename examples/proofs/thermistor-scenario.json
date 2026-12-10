@@ -1,0 +1,85 @@
+[
+    {
+        "id": "therm-tab",
+        "type": "tab",
+        "label": "Thermistor scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "therm-node",
+        "type": "thermistor-block",
+        "z": "therm-tab",
+        "name": "thermistor",
+        "R_fixed": "10000",
+        "Vsupply": "5",
+        "Vref": "5",
+        "ADC_max": "65535",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "therm-voltage-debug",
+                "therm-voltage-watch"
+            ],
+            [
+                "therm-resistance-debug",
+                "therm-resistance-watch"
+            ]
+        ]
+    },
+    {
+        "id": "therm-voltage-debug",
+        "type": "debug",
+        "z": "therm-tab",
+        "name": "voltage port",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 440,
+        "y": 80,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "therm-resistance-debug",
+        "type": "debug",
+        "z": "therm-tab",
+        "name": "resistance port",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 440,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "therm-voltage-watch",
+        "type": "helper",
+        "z": "therm-tab",
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "therm-resistance-watch",
+        "type": "helper",
+        "z": "therm-tab",
+        "wires": [
+            []
+        ]
+    }
+]

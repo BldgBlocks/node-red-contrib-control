@@ -100,7 +100,7 @@ module.exports = function(RED) {
                     }
                     if (boolVal.value === true) {
                         if (timeoutId) {
-                            clearTimeout(timeoutId);
+                            utils.clock.clearTimeout(timeoutId);
                             timeoutId = null;
                         }
                         // Complete any deferred done from a cancelled timer
@@ -176,7 +176,7 @@ module.exports = function(RED) {
                     return;
                 }
                 if (timeoutId) {
-                    clearTimeout(timeoutId);
+                    utils.clock.clearTimeout(timeoutId);
                     timeoutId = null;
                 }
                 // Complete any prior deferred done before starting new timer
@@ -192,7 +192,7 @@ module.exports = function(RED) {
                 // Defer done — this message isn't complete until the timer fires or is cancelled
                 pendingDone = done;
 
-                timeoutId = setTimeout(() => {
+                timeoutId = utils.clock.setTimeout(() => {
                     node.state = true;
                     delayedMsg.payload = true;
                     delete delayedMsg.context;
@@ -214,7 +214,7 @@ module.exports = function(RED) {
                     return;
                 }
                 if (timeoutId) {
-                    clearTimeout(timeoutId);
+                    utils.clock.clearTimeout(timeoutId);
                     timeoutId = null;
                 }
                 // Complete any prior deferred done before starting new timer
@@ -230,7 +230,7 @@ module.exports = function(RED) {
                 // Defer done — this message isn't complete until the timer fires or is cancelled
                 pendingDone = done;
 
-                timeoutId = setTimeout(() => {
+                timeoutId = utils.clock.setTimeout(() => {
                     node.state = false;
                     delayedMsg.payload = false;
                     delete delayedMsg.context;
@@ -247,7 +247,7 @@ module.exports = function(RED) {
                 return;
             } else {
                 if (timeoutId) {
-                    clearTimeout(timeoutId);
+                    utils.clock.clearTimeout(timeoutId);
                     timeoutId = null;
                     // Complete deferred done from the cancelled timer's message
                     if (pendingDone) {
@@ -270,7 +270,7 @@ module.exports = function(RED) {
 
         node.on("close", function(done) {
             if (timeoutId) {
-                clearTimeout(timeoutId);
+                utils.clock.clearTimeout(timeoutId);
                 timeoutId = null;
             }
             // Complete any deferred done on shutdown

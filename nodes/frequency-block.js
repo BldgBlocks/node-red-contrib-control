@@ -110,7 +110,7 @@ module.exports = function(RED) {
                 return;
             }
 
-            const now = Date.now();
+            const now = utils.clock.now();
 
             // Track pulse edges for duty cycle
             if (inputValue && !node.lastIn) {

@@ -99,14 +99,15 @@ async function runScenario(opts) {
     clock.startSimulation(startAt);
 
     try {
+        let lastRowT = 0;
         for (const row of rows) {
-            // Advance to the row's timestamp FIRST, then inject. Nodes with
-            // async input handlers (async function(msg, send, done)) may
-            // complete their send() on a later tick — after the next
-            // advance() has already moved the clock. Stamp each collected
-            // message with the row time at injection so series timestamps
-            // are exact regardless of handler scheduling.
-            clock.advance(row.t);
+            // Advance to the row's timestamp FIRST, then inject. row.t is
+            // relative to scenario start, so advance by the DELTA from the
+            // previous row (not row.t itself) — otherwise the clock runs
+            // ahead of the stamped row times and time-window logic
+            // (debounce, timers) sees inflated gaps.
+            clock.advance(row.t - lastRowT);
+            lastRowT = row.t;
             const target = helper.getNode(row.node || defaultTargetId);
             if (!target) throw new Error(`scenario row targets unknown node: ${row.node || defaultTargetId}`);
             const msg = Object.assign({}, row);

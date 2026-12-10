@@ -84,7 +84,7 @@ module.exports = function(RED) {
 
                 // Simple check: is the file from within our retention window?
                 // Timestamp in filename is the time of rotation (end of that file's period)
-                const ageMs = Date.now() - (timestamp * 1000);
+                const ageMs = utils.clock.now() - (timestamp * 1000);
                 return ageMs <= MAX_BUFFER_AGE_MS + (3600 * 1000); // Add 1h grace period
             });
 
@@ -265,9 +265,9 @@ module.exports = function(RED) {
         // Timers & File Management
         // =====================================================================
         function startCommitTimer() {
-            if (commitTimer) clearInterval(commitTimer);
+            if (commitTimer) utils.clock.clearInterval(commitTimer);
 
-            commitTimer = setInterval(async () => {
+            commitTimer = utils.clock.setInterval(async () => {
                 // Yield to rotation or empty buffer
                 if (liveBuffer.length === 0 || node.isRotating) return;
 
@@ -290,13 +290,13 @@ module.exports = function(RED) {
         }
 
         function startPruneTimer() {
-            if (pruneTimer) clearInterval(pruneTimer);
-            pruneTimer = setInterval(() => pruneOldChunks(), PRUNE_INTERVAL_MS);
+            if (pruneTimer) utils.clock.clearInterval(pruneTimer);
+            pruneTimer = utils.clock.setInterval(() => pruneOldChunks(), PRUNE_INTERVAL_MS);
         }
 
         async function pruneOldChunks() {
             const files = await getHistoricalFiles();
-            const now = Date.now();
+            const now = utils.clock.now();
 
             for (const file of files) {
                 const parts = file.split('_');
@@ -365,7 +365,7 @@ module.exports = function(RED) {
             }
 
             // Perform Rotation (Rename)
-            const timestamp = Math.floor(Date.now() / 1000);
+            const timestamp = Math.floor(utils.clock.now() / 1000);
             const newName = path.join(TRENDS_DIR, `trend_${timestamp}_${node.id}.jsonl`);
 
             try {
@@ -379,7 +379,7 @@ module.exports = function(RED) {
         }
 
         function updateStatus(text, force) {
-            const now = Date.now();
+            const now = utils.clock.now();
             if (force || (now - lastStatusUpdate > 1000)) {
                 utils.setStatusChanged(node, text);
                 lastStatusUpdate = now;
@@ -402,7 +402,7 @@ module.exports = function(RED) {
                 queuedMessages.push({
                     topic: msg.topic,
                     payload: msg.payload,
-                    ts: msg.ts || Date.now()
+                    ts: msg.ts || utils.clock.now()
                 });
                 if (done) done();
                 return;
@@ -412,7 +412,7 @@ module.exports = function(RED) {
             checkHourBoundary(); 
 
             // Process Message
-            const ts = msg.ts || Date.now();
+            const ts = msg.ts || utils.clock.now();
             
             // Add to in-memory buffer for the next commit cycle
             liveBuffer.push({
@@ -446,9 +446,9 @@ module.exports = function(RED) {
         // =====================================================================
         node.on('close', function(done) {
             node._closed = true;
-            if (startupTimer) clearTimeout(startupTimer);
-            if (commitTimer) clearInterval(commitTimer);
-            if (pruneTimer) clearInterval(pruneTimer);
+            if (startupTimer) utils.clock.clearTimeout(startupTimer);
+            if (commitTimer) utils.clock.clearInterval(commitTimer);
+            if (pruneTimer) utils.clock.clearInterval(pruneTimer);
 
             // Attempt one final sync save if data exists
             if (liveBuffer.length > 0) {
@@ -467,7 +467,7 @@ module.exports = function(RED) {
         });
 
         // Start
-        startupTimer = setTimeout(() => {
+        startupTimer = utils.clock.setTimeout(() => {
             startupTimer = null;
             initializeFromFiles();
         }, STARTUP_DELAY_MS);

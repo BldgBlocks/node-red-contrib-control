@@ -1,3 +1,18 @@
+// =========================================================================
+// Clock abstraction — the single source of time for all bldgblocks nodes.
+//
+// Nodes MUST use clock.now(), clock.setInterval(), and clock.setTimeout()
+// instead of the globals. This lets the test harness (and future tools)
+// swap in simulated time: an agent can play an 8-hour scenario in
+// seconds, or replay a recorded schedule deterministically.
+//
+// The clock is a MODULE-LEVEL singleton (not per-RED) so it is shared
+// across all nodes regardless of which RED instance they receive. This
+// matters in tests where node-red-node-test-helper gives nodes a different
+// RED than the test script uses. See docs/CLOCK.md for the full strategy.
+// =========================================================================
+let _clockSingleton = null;
+
 module.exports = function(RED) {
     // Shared state across all nodes using this utils module
     // Registries set attached to RED object to ensure a true singleton
@@ -7,21 +22,12 @@ module.exports = function(RED) {
     }
     const registries = RED._bldgblocks_registries;
 
-    // =========================================================================
-    // Clock abstraction — the single source of time for all bldgblocks nodes.
-    //
-    // Nodes MUST use clock.now(), clock.setInterval(), and clock.setTimeout()
-    // instead of the globals. This lets the test harness (and future tools)
-    // swap in simulated time: an agent can play an 8-hour scenario in
-    // seconds, or replay a recorded schedule deterministically.
-    //
-    // The clock lives on the RED singleton (like registries) so all nodes
-    // share one clock instance. See docs/CLOCK.md for the full strategy.
-    // =========================================================================
-    if (!RED._bldgblocks_clock) {
-        RED._bldgblocks_clock = createClock();
+    if (!_clockSingleton) {
+        _clockSingleton = createClock();
     }
-    const clock = RED._bldgblocks_clock;
+    const clock = _clockSingleton;
+    // Also expose on RED for backward compatibility / introspection
+    RED._bldgblocks_clock = clock;
 
     function createClock() {
         const real = {

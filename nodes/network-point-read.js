@@ -66,7 +66,7 @@ module.exports = function(RED) {
         // ====================================================================
         const triggerRead = function() {
             if (node.isPollPending) {
-                const pendingAgeMs = node.pendingSince ? (Date.now() - node.pendingSince) : 0;
+                const pendingAgeMs = node.pendingSince ? (utils.clock.now() - node.pendingSince) : 0;
                 if (pendingAgeMs < node.pendingTimeoutMs) {
                     return;  // Already waiting for response
                 }
@@ -76,7 +76,7 @@ module.exports = function(RED) {
                 node.pendingRequestId = null;
                 node.pendingSince = null;
                 if (node.pendingTimer) {
-                    clearTimeout(node.pendingTimer);
+                    utils.clock.clearTimeout(node.pendingTimer);
                     node.pendingTimer = null;
                 }
                 utils.setStatusWarn(node, `Recovered stale pending read (${pendingAgeMs}ms)`);
@@ -91,11 +91,11 @@ module.exports = function(RED) {
             utils.setStatusUnchanged(node, `Fetching... ${getStatusText()}`);
             
             // Send read request to bridge node via event (cross-flow communication)
-            const requestId = `${node.id}_${node.pointId}_${Date.now()}_${++node.requestSequence}`;
+            const requestId = `${node.id}_${node.pointId}_${utils.clock.now()}_${++node.requestSequence}`;
             node.pendingRequestId = requestId;
-            node.pendingSince = Date.now();
+            node.pendingSince = utils.clock.now();
 
-            node.pendingTimer = setTimeout(() => {
+            node.pendingTimer = utils.clock.setTimeout(() => {
                 if (!node.isPollPending || node.pendingRequestId !== requestId) {
                     return;
                 }
@@ -142,7 +142,7 @@ module.exports = function(RED) {
             // ================================================================
             if (msg.action === "getPoint") {
                 // Return cached value immediately (non-blocking)
-                const cacheAge = node.cache.timestamp ? Date.now() - node.cache.timestamp : null;
+                const cacheAge = node.cache.timestamp ? utils.clock.now() - node.cache.timestamp : null;
                 const responseMsg = RED.util.cloneMessage(msg);
                 responseMsg.action = "getPointResponse";
                 responseMsg.pointId = node.pointId;
@@ -165,7 +165,7 @@ module.exports = function(RED) {
                 node.pendingRequestId = null;
                 node.pendingSince = null;
                 if (node.pendingTimer) {
-                    clearTimeout(node.pendingTimer);
+                    utils.clock.clearTimeout(node.pendingTimer);
                     node.pendingTimer = null;
                 }
                 utils.setStatusOK(node, "Cache reset");
@@ -194,11 +194,11 @@ module.exports = function(RED) {
             node.pendingRequestId = null;
             node.pendingSince = null;
             if (node.pendingTimer) {
-                clearTimeout(node.pendingTimer);
+                utils.clock.clearTimeout(node.pendingTimer);
                 node.pendingTimer = null;
             }
             if (node.initialStatusTimer) {
-                clearTimeout(node.initialStatusTimer);
+                utils.clock.clearTimeout(node.initialStatusTimer);
                 node.initialStatusTimer = null;
             }
             
@@ -234,7 +234,7 @@ module.exports = function(RED) {
 
             // Update cache with new value
             node.cache.value = newValue;
-            node.cache.timestamp = Date.now();
+            node.cache.timestamp = utils.clock.now();
             
             // Update status
             if (valueChanged) {
@@ -267,7 +267,7 @@ module.exports = function(RED) {
             // Remove event listener
             RED.events.off('pointReference:response', responseHandler);
             if (node.pendingTimer) {
-                clearTimeout(node.pendingTimer);
+                utils.clock.clearTimeout(node.pendingTimer);
                 node.pendingTimer = null;
             }
             done();
@@ -278,7 +278,7 @@ module.exports = function(RED) {
 
         // Update status again after a short delay to allow registry nodes to initialize
         // This solves the race condition where this node loads before point-register nodes
-        node.initialStatusTimer = setTimeout(() => {
+        node.initialStatusTimer = utils.clock.setTimeout(() => {
             node.initialStatusTimer = null;
             const text = getStatusText();
             // Only update if we are still in "waiting" or "initial" state (no value yet)

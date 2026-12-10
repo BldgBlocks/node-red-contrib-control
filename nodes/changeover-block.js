@@ -77,7 +77,7 @@ module.exports = function(RED) {
         let initComplete = false;
         let conditionStartTime = null;
         let pendingMode = null;
-        const initStartTime = Date.now() / 1000;
+        const initStartTime = utils.clock.now() / 1000;
         const userDir = RED.settings.userDir || process.env.NODE_RED_HOME || path.join(os.homedir(), ".node-red");
         const stateDir = path.join(userDir, ".bldgblocks", "control");
         const stateFile = path.join(stateDir, `changeover-${node.id}.json`);
@@ -182,7 +182,7 @@ module.exports = function(RED) {
 
             node.currentMode = pendingMode;
             rememberAutoMode(node.currentMode);
-            node.lastModeChange = Date.now() / 1000;
+            node.lastModeChange = utils.clock.now() / 1000;
             conditionStartTime = null;
             pendingMode = null;
 
@@ -213,7 +213,7 @@ module.exports = function(RED) {
 
             node.currentMode = targetMode;
             rememberAutoMode(node.currentMode);
-            node.lastModeChange = Date.now() / 1000;
+            node.lastModeChange = utils.clock.now() / 1000;
             conditionStartTime = null;
             pendingMode = null;
 
@@ -356,7 +356,7 @@ module.exports = function(RED) {
                 pendingMode = null;
             } else if (node.operationMode === "off") {
                 if (node.currentMode !== "off") {
-                    node.lastModeChange = Date.now() / 1000;
+                    node.lastModeChange = utils.clock.now() / 1000;
                 }
                 node.currentMode = "off";
                 conditionStartTime = null;
@@ -395,7 +395,7 @@ module.exports = function(RED) {
             // ----------------------------------------------------------------
             // 5. Init window — wait for sensors to stabilize
             // ----------------------------------------------------------------
-            const now = Date.now() / 1000;
+            const now = utils.clock.now() / 1000;
             if (!initComplete && node.operationMode !== "off") {
                 if (now - initStartTime >= node.initWindow) {
                     initComplete = true;
@@ -472,7 +472,7 @@ module.exports = function(RED) {
                 node.currentMode = lastAutoMode;
             }
             rememberAutoMode(node.currentMode);
-            node.lastModeChange = Date.now() / 1000;
+            node.lastModeChange = utils.clock.now() / 1000;
         }
 
         // ====================================================================
@@ -483,7 +483,7 @@ module.exports = function(RED) {
             if (node.operationMode !== "auto") return; // locked modes handled in step 3
             if (node.lastTemperature === null) return;
 
-            const now = Date.now() / 1000;
+            const now = utils.clock.now() / 1000;
             const { heating, cooling } = getThresholds();
 
             // Determine what mode temperature demands
@@ -560,7 +560,7 @@ module.exports = function(RED) {
         // Node status display
         // ====================================================================
         function updateStatus() {
-            const now = Date.now() / 1000;
+            const now = utils.clock.now() / 1000;
             const isHeating = node.currentMode === "heating";
 
             if (node.currentMode === "off" || node.operationMode === "off") {

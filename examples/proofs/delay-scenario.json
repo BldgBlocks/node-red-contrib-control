@@ -1,0 +1,56 @@
+[
+    {
+        "id": "delay-tab",
+        "type": "tab",
+        "label": "Delay scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "delay-node",
+        "type": "delay-block",
+        "z": "delay-tab",
+        "name": "delay",
+        "delayOn": "5",
+        "delayOnUnits": "seconds",
+        "delayOnType": "num",
+        "delayOff": "10",
+        "delayOffUnits": "seconds",
+        "delayOffType": "num",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "delay-debug",
+                "delay-watch"
+            ]
+        ]
+    },
+    {
+        "id": "delay-debug",
+        "type": "debug",
+        "z": "delay-tab",
+        "name": "delay output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 420,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "delay-watch",
+        "type": "helper",
+        "z": "delay-tab",
+        "wires": [
+            []
+        ]
+    }
+]

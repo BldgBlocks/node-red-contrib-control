@@ -129,7 +129,7 @@ module.exports = function(RED) {
                     heartbeatActive: !!node.heartbeatTimer,
                     neverReceivedStatus: node.neverReceivedStatus,
                     lastStatusTime: node.lastStatusTime,
-                    timeSinceLastStatus: node.lastStatusTime ? Date.now() - node.lastStatusTime : null
+                    timeSinceLastStatus: node.lastStatusTime ? utils.clock.now() - node.lastStatusTime : null
                 }
             };
         }
@@ -172,12 +172,12 @@ module.exports = function(RED) {
         // Timer management
         // ====================================================================
         function clearAllTimers() {
-            if (node.initialStatusTimer) { clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
-            if (node.heartbeatTimer) { clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
-            if (node.statusLostTimer) { clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
-            if (node.inactiveStatusTimer) { clearTimeout(node.inactiveStatusTimer); node.inactiveStatusTimer = null; }
-            if (node.clearTimer) { clearTimeout(node.clearTimer); node.clearTimer = null; }
-            if (node.debounceTimer) { clearTimeout(node.debounceTimer); node.debounceTimer = null; }
+            if (node.initialStatusTimer) { utils.clock.clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
+            if (node.heartbeatTimer) { utils.clock.clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
+            if (node.statusLostTimer) { utils.clock.clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
+            if (node.inactiveStatusTimer) { utils.clock.clearTimeout(node.inactiveStatusTimer); node.inactiveStatusTimer = null; }
+            if (node.clearTimer) { utils.clock.clearTimeout(node.clearTimer); node.clearTimer = null; }
+            if (node.debounceTimer) { utils.clock.clearTimeout(node.debounceTimer); node.debounceTimer = null; }
         }
 
         // ====================================================================
@@ -189,17 +189,17 @@ module.exports = function(RED) {
             }
 
             if (node.heartbeatTimer) {
-                clearTimeout(node.heartbeatTimer);
+                utils.clock.clearTimeout(node.heartbeatTimer);
             }
 
-            node.heartbeatTimer = setTimeout(() => {
+            node.heartbeatTimer = utils.clock.setTimeout(() => {
                 node.heartbeatTimer = null;
 
                 // Only alarm if call is still active
                 if (!node.requestedState) return;
 
                 const timeSinceLastUpdate = node.lastStatusTime
-                    ? Date.now() - node.lastStatusTime
+                    ? utils.clock.now() - node.lastStatusTime
                     : Infinity;
 
                 if (timeSinceLastUpdate > node.config.heartbeatTimeout * 1000) {
@@ -222,10 +222,10 @@ module.exports = function(RED) {
         // ====================================================================
         function startInactiveStatusMonitoring(send) {
             if (node.inactiveStatusTimer) {
-                clearTimeout(node.inactiveStatusTimer);
+                utils.clock.clearTimeout(node.inactiveStatusTimer);
             }
 
-            node.inactiveStatusTimer = setTimeout(() => {
+            node.inactiveStatusTimer = utils.clock.setTimeout(() => {
                 node.inactiveStatusTimer = null;
                 if (!node.requestedState && node.actualState) {
                     node.alarm = true;
@@ -257,7 +257,7 @@ module.exports = function(RED) {
 
                 // Start timeout waiting for initial status response
                 if (node.config.noStatusOnRun && node.config.statusTimeout > 0) {
-                    node.initialStatusTimer = setTimeout(() => {
+                    node.initialStatusTimer = utils.clock.setTimeout(() => {
                         node.initialStatusTimer = null;
                         if (node.neverReceivedStatus && node.requestedState) {
                             node.alarm = true;
@@ -271,10 +271,10 @@ module.exports = function(RED) {
                 // === Call deactivated ===
                 // Clear run-related timers and alarms — they are no longer
                 // relevant once the call is off.
-                if (node.initialStatusTimer) { clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
-                if (node.heartbeatTimer) { clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
-                if (node.statusLostTimer) { clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
-                if (node.debounceTimer) { clearTimeout(node.debounceTimer); node.debounceTimer = null; }
+                if (node.initialStatusTimer) { utils.clock.clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
+                if (node.heartbeatTimer) { utils.clock.clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
+                if (node.statusLostTimer) { utils.clock.clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
+                if (node.debounceTimer) { utils.clock.clearTimeout(node.debounceTimer); node.debounceTimer = null; }
 
                 // Clear any "during run" alarm (e.g. status lost) — no longer
                 // meaningful now that the call itself is off.
@@ -288,7 +288,7 @@ module.exports = function(RED) {
 
                 // Schedule clear of state after delay
                 if (node.config.clearDelay > 0) {
-                    node.clearTimer = setTimeout(() => {
+                    node.clearTimer = utils.clock.setTimeout(() => {
                         node.clearTimer = null;
                         node.actualState = false;
                         node.alarm = false;
@@ -316,7 +316,7 @@ module.exports = function(RED) {
 
             // Clear status lost hysteresis on status going true
             if (node.statusLostTimer && newStatus === true) {
-                clearTimeout(node.statusLostTimer);
+                utils.clock.clearTimeout(node.statusLostTimer);
                 node.statusLostTimer = null;
             }
 
@@ -336,7 +336,7 @@ module.exports = function(RED) {
             if (node.requestedState && !newStatus && node.config.runLostStatus && !node.neverReceivedStatus) {
                 // Cancel heartbeat — status is explicitly false, no point monitoring freshness
                 if (node.heartbeatTimer) {
-                    clearTimeout(node.heartbeatTimer);
+                    utils.clock.clearTimeout(node.heartbeatTimer);
                     node.heartbeatTimer = null;
                 }
 
@@ -346,7 +346,7 @@ module.exports = function(RED) {
                     ? node.config.heartbeatTimeout * 1000
                     : (node.config.statusTimeout > 0 ? node.config.statusTimeout * 1000 : 5000);
 
-                node.statusLostTimer = setTimeout(() => {
+                node.statusLostTimer = utils.clock.setTimeout(() => {
                     node.statusLostTimer = null;
                     if (node.requestedState && !node.actualState && !node.neverReceivedStatus) {
                         node.alarm = true;
@@ -360,7 +360,7 @@ module.exports = function(RED) {
             // If call inactive and status goes false → all clear
             if (!node.requestedState && !newStatus) {
                 if (node.inactiveStatusTimer) {
-                    clearTimeout(node.inactiveStatusTimer);
+                    utils.clock.clearTimeout(node.inactiveStatusTimer);
                     node.inactiveStatusTimer = null;
                 }
                 node.alarm = false;
@@ -370,7 +370,7 @@ module.exports = function(RED) {
             // If status active without call and no clearTimer running → unexpected
             // Skip if clearTimer is active — we're still in grace period after call deactivated
             if (!node.requestedState && newStatus && !node.clearTimer && node.config.statusWithoutCall) {
-                node.statusLostTimer = setTimeout(() => {
+                node.statusLostTimer = utils.clock.setTimeout(() => {
                     node.statusLostTimer = null;
                     if (node.actualState && !node.requestedState) {
                         node.alarm = true;
@@ -398,12 +398,12 @@ module.exports = function(RED) {
             // Only mark as "received" and update timestamp when status is true
             // A false status doesn't confirm the equipment responded
             if (newStatus === true) {
-                node.lastStatusTime = Date.now();
+                node.lastStatusTime = utils.clock.now();
                 node.neverReceivedStatus = false;
 
                 // Clear initial timeout — we received a positive status response
                 if (node.initialStatusTimer) {
-                    clearTimeout(node.initialStatusTimer);
+                    utils.clock.clearTimeout(node.initialStatusTimer);
                     node.initialStatusTimer = null;
                 }
             }
@@ -413,7 +413,7 @@ module.exports = function(RED) {
             if (newStatus === node.actualState) {
                 // Cancel pending debounce — the transient change reverted
                 if (node.debounceTimer) {
-                    clearTimeout(node.debounceTimer);
+                    utils.clock.clearTimeout(node.debounceTimer);
                     node.debounceTimer = null;
                 }
 
@@ -436,9 +436,9 @@ module.exports = function(RED) {
             // Value changed — apply debounce if configured
             if (node.config.debounce > 0) {
                 if (node.debounceTimer) {
-                    clearTimeout(node.debounceTimer);
+                    utils.clock.clearTimeout(node.debounceTimer);
                 }
-                node.debounceTimer = setTimeout(() => {
+                node.debounceTimer = utils.clock.setTimeout(() => {
                     node.debounceTimer = null;
                     processStatusChange(newStatus, send);
                     send(buildOutput());

@@ -120,7 +120,7 @@ module.exports = function(RED) {
                     // Debounce: Suppress consecutive same outputs within 500ms
                     // But always output if value is different or debounce time expired
                     // ================================================================
-                    const now = Date.now();
+                    const now = utils.clock.now();
                     const timeSinceLastOutput = now - lastOutputTime;
                     const isSameOutput = result === lastOutputValue;
                     const shouldSuppress = node.debounceMs > 0 && isSameOutput && timeSinceLastOutput < node.debounceMs;

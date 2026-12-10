@@ -94,7 +94,7 @@ module.exports = function(RED) {
 
             // Construct line protocol
             const escapedMeasurementName = node.seriesName.replace(/[, =]/g, '\\$&');
-            const msNow = Date.now();
+            const msNow = utils.clock.now();
             const timestamp = msNow * 1e6;
             const tagsObj = parseTags(node.tags);
             const tagsString = Object.entries(tagsObj)

@@ -1,0 +1,61 @@
+[
+    {
+        "id": "cs-tab",
+        "type": "tab",
+        "label": "Call status scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "cs-node",
+        "type": "call-status-block",
+        "z": "cs-tab",
+        "name": "call status",
+        "callValue": "call",
+        "callValueType": "msg",
+        "statusValue": "status",
+        "statusValueType": "msg",
+        "statusTimeout": "5",
+        "heartbeatTimeout": "0",
+        "clearDelay": "3",
+        "debounce": "0",
+        "runLostStatus": true,
+        "noStatusOnRun": true,
+        "statusWithoutCall": true,
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "cs-debug",
+                "cs-watch"
+            ]
+        ]
+    },
+    {
+        "id": "cs-debug",
+        "type": "debug",
+        "z": "cs-tab",
+        "name": "call status output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 440,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "cs-watch",
+        "type": "helper",
+        "z": "cs-tab",
+        "wires": [
+            []
+        ]
+    }
+]

@@ -1,0 +1,51 @@
+[
+    {
+        "id": "latch-tab",
+        "type": "tab",
+        "label": "Latch scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "latch-node",
+        "type": "latch-block",
+        "z": "latch-tab",
+        "name": "latch",
+        "state": false,
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "latch-debug",
+                "latch-watch"
+            ]
+        ]
+    },
+    {
+        "id": "latch-debug",
+        "type": "debug",
+        "z": "latch-tab",
+        "name": "latch output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 420,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "latch-watch",
+        "type": "helper",
+        "z": "latch-tab",
+        "wires": [
+            []
+        ]
+    }
+]

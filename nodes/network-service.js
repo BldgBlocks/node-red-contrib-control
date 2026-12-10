@@ -111,7 +111,7 @@ module.exports = function(RED) {
             const pointCount = Object.values(networkProperties)
                 .reduce((count, properties) => count + Object.keys(properties).length, 0);
             utils.setStatusChanged(node, `Returned ${pointCount} network point${pointCount === 1 ? "" : "s"}`);
-            send({ ...msg, networkProperties, timestamp: Date.now() });
+            send({ ...msg, networkProperties, timestamp: utils.clock.now() });
             if (done) done();
         }
 

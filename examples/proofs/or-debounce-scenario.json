@@ -1,0 +1,54 @@
+[
+    {
+        "id": "or-tab",
+        "type": "tab",
+        "label": "Or debounce scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "or-node",
+        "type": "or-block",
+        "z": "or-tab",
+        "name": "or",
+        "slots": "2",
+        "operationMode": "context",
+        "outputProperty": "payload",
+        "debounceMs": "1000",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "or-debug",
+                "or-watch"
+            ]
+        ]
+    },
+    {
+        "id": "or-debug",
+        "type": "debug",
+        "z": "or-tab",
+        "name": "or output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 420,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "or-watch",
+        "type": "helper",
+        "z": "or-tab",
+        "wires": [
+            []
+        ]
+    }
+]

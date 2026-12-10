@@ -35,7 +35,7 @@ module.exports = function(RED) {
         // Clear any in-flight write timeout
         function clearWriteTimeout() {
             if (writeTimeout) {
-                clearTimeout(writeTimeout);
+                utils.clock.clearTimeout(writeTimeout);
                 writeTimeout = null;
             }
         }
@@ -43,7 +43,7 @@ module.exports = function(RED) {
         // Start a timeout that fails the pending write if no response arrives
         function startWriteTimeout(requestId) {
             clearWriteTimeout();
-            writeTimeout = setTimeout(() => {
+            writeTimeout = utils.clock.setTimeout(() => {
                 writeTimeout = null;
                 if (pendingWrite !== requestId) return;  // Already resolved
                 pendingWrite = null;
@@ -56,7 +56,7 @@ module.exports = function(RED) {
                     priority: node.priority,
                     action: "writeError",
                     error: "timeout",
-                    timestamp: Date.now()
+                    timestamp: utils.clock.now()
                 });
             }, WRITE_TIMEOUT_MS);
         }
@@ -95,10 +95,10 @@ module.exports = function(RED) {
                     priority: node.priority,
                     action: "writeError",
                     error: response.error,
-                    timestamp: Date.now()
+                    timestamp: utils.clock.now()
                 });
             } else {
-                lastWriteTime = Date.now();
+                lastWriteTime = utils.clock.now();
                 utils.setStatusChanged(node, getStatusText());
                 node.send({
                     payload: lastWriteValue,
@@ -173,7 +173,7 @@ module.exports = function(RED) {
                         return;
                     }
 
-                    const requestId = `${node.id}-${Date.now()}-${++requestSequence}`;
+                    const requestId = `${node.id}-${utils.clock.now()}-${++requestSequence}`;
                     pendingWrite = requestId;
                     lastWriteValue = null;
                     startWriteTimeout(requestId);
@@ -227,7 +227,7 @@ module.exports = function(RED) {
             lastWriteValue = writeValue;
 
             // Generate unique request ID
-            const requestId = `${node.id}-${Date.now()}-${++requestSequence}`;
+            const requestId = `${node.id}-${utils.clock.now()}-${++requestSequence}`;
             pendingWrite = requestId;
             startWriteTimeout(requestId);
 

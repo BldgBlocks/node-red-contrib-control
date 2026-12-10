@@ -20,7 +20,7 @@ module.exports = function(RED) {
         node.threshold = parseFloat(config.threshold);
         node.currentValue = 0;
         node.targetValue = 0;
-        node.lastUpdate = Date.now();
+        node.lastUpdate = utils.clock.now();
         node.lastInputMsg = null;
 
         // Validate initial config
@@ -69,7 +69,7 @@ module.exports = function(RED) {
         // Function to update output for rate-limit mode
         function updateRateLimitOutput() {
             if (!node.lastInputMsg) return;
-            const now = Date.now();
+            const now = utils.clock.now();
             const elapsed = (now - node.lastUpdate) / 1000; // Seconds
             const isRising = node.currentValue < node.targetValue;
             const activeRate = isRising ? node.rateUp : node.rateDown;
@@ -94,9 +94,9 @@ module.exports = function(RED) {
 
         // Start update timer for rate-limit mode
         function startTimer() {
-            if (updateTimer) clearInterval(updateTimer);
+            if (updateTimer) utils.clock.clearInterval(updateTimer);
             if (node.mode === "rate-limit") {
-                updateTimer = setInterval(updateRateLimitOutput, node.interval);
+                updateTimer = utils.clock.setInterval(updateRateLimitOutput, node.interval);
             }
         }
 
@@ -241,7 +241,7 @@ module.exports = function(RED) {
         });
 
         node.on("close", function(done) {
-            if (updateTimer) clearInterval(updateTimer);
+            if (updateTimer) utils.clock.clearInterval(updateTimer);
             updateTimer = null;
             done();
         });

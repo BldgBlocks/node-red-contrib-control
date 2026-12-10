@@ -1,0 +1,54 @@
+[
+    {
+        "id": "and-tab",
+        "type": "tab",
+        "label": "And debounce scenario",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "and-node",
+        "type": "and-block",
+        "z": "and-tab",
+        "name": "and",
+        "slots": "2",
+        "operationMode": "context",
+        "outputProperty": "payload",
+        "debounceMs": "1000",
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "and-debug",
+                "and-watch"
+            ]
+        ]
+    },
+    {
+        "id": "and-debug",
+        "type": "debug",
+        "z": "and-tab",
+        "name": "and output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 420,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "and-watch",
+        "type": "helper",
+        "z": "and-tab",
+        "wires": [
+            []
+        ]
+    }
+]

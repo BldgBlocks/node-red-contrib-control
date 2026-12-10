@@ -62,7 +62,7 @@ module.exports = function(RED) {
         node.lastError = 0;                    // Previous error value for derivative calculation
         node.lastDError = 0;                   // Filtered derivative of error (prevents noise spikes)
         node.result = 0;                       // Current output value
-        node.lastTime = Date.now();            // Timestamp of last calculation for interval calculation
+        node.lastTime = utils.clock.now();     // Timestamp of last calculation for interval calculation
         node.setpoint = parseFloat(config.setpoint);     // Current setpoint value (may be rate-limited)
         node.setpointRaw = parseFloat(config.setpoint);  // Raw setpoint value (before rate limiting)
         node.tuneMode = false;                 // Auto-tuning mode active?
@@ -382,7 +382,7 @@ module.exports = function(RED) {
             // Calculate time elapsed since last execution (interval in seconds)
             // This is critical: PID gains are time-dependent
             // ================================================================
-            let currentTime = Date.now();
+            let currentTime = utils.clock.now();
             let interval = (currentTime - node.lastTime) / 1000; // Convert to seconds
             node.lastTime = currentTime;
 

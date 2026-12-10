@@ -50,7 +50,7 @@ module.exports = function(RED) {
                 utils.setStatusError(node, "bridge missing");
                 return;
             }
-            const requestId = `${node.id}_discover_${Date.now()}_${++node.requestSequence}`;
+            const requestId = `${node.id}_discover_${utils.clock.now()}_${++node.requestSequence}`;
             node.pendingRequestId = requestId;
             RED.events.emit('networkPointDiscover:request', {
                 sourceNodeId: node.id,

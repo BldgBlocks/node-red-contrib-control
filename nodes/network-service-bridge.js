@@ -14,7 +14,7 @@ module.exports = function(RED) {
         node.requestTimeout = Number.isInteger(parsedRequestTimeout) && parsedRequestTimeout > 0
             ? parsedRequestTimeout
             : 10000;
-        node.startupTime = Date.now();  // Track when node was deployed
+        node.startupTime = utils.clock.now();  // Track when node was deployed
         node.startupComplete = false;
 
         // ====================================================================
@@ -29,7 +29,7 @@ module.exports = function(RED) {
         const removePendingRequest = function(requestId) {
             const pending = node.pendingRequests[requestId];
             if (!pending) return null;
-            if (pending.timeout) clearTimeout(pending.timeout);
+            if (pending.timeout) utils.clock.clearTimeout(pending.timeout);
             delete node.pendingRequests[requestId];
             return pending;
         };
@@ -40,7 +40,7 @@ module.exports = function(RED) {
         const updateStatus = function() {
             // Check startup delay
             if (!node.startupComplete) {
-                const elapsedSeconds = (Date.now() - node.startupTime) / 1000;
+                const elapsedSeconds = (utils.clock.now() - node.startupTime) / 1000;
                 if (elapsedSeconds < node.startupDelay) {
                     const remainingSeconds = Math.ceil(node.startupDelay - elapsedSeconds);
                     utils.setStatusWarn(node, `Startup delay: ${remainingSeconds}s remaining...`);
@@ -78,7 +78,7 @@ module.exports = function(RED) {
             // ================================================================
             let isStartupPhase = false;
             if (!node.startupComplete) {
-                const elapsedSeconds = (Date.now() - node.startupTime) / 1000;
+                const elapsedSeconds = (utils.clock.now() - node.startupTime) / 1000;
                 if (elapsedSeconds < node.startupDelay) {
                     isStartupPhase = true;
                     const remainingSeconds = Math.ceil(node.startupDelay - elapsedSeconds);
@@ -93,7 +93,7 @@ module.exports = function(RED) {
             node.pendingRequests[data.requestId] = {
                 requestId: data.requestId,
                 pointId: data.pointId,
-                timestamp: Date.now(),
+                timestamp: utils.clock.now(),
                 sourceNodeId: data.sourceNodeId,  // Where to send response
                 isStartupPhase: isStartupPhase     // Mark if during startup (errors suppressed)
             };
@@ -103,7 +103,7 @@ module.exports = function(RED) {
                 action: "read",
                 pointId: data.pointId,
                 requestId: data.requestId,
-                timestamp: Date.now()
+                timestamp: utils.clock.now()
             };
 
             // Send through WebSocket
@@ -113,7 +113,7 @@ module.exports = function(RED) {
             updateStatus();
             
             // Timeout: if no response after 10 seconds, clean up
-            node.pendingRequests[data.requestId].timeout = setTimeout(() => {
+            node.pendingRequests[data.requestId].timeout = utils.clock.setTimeout(() => {
                 const pending = removePendingRequest(data.requestId);
                 if (pending) {
                     
@@ -165,7 +165,7 @@ module.exports = function(RED) {
             // ================================================================
             let isStartupPhase = false;
             if (!node.startupComplete) {
-                const elapsedSeconds = (Date.now() - node.startupTime) / 1000;
+                const elapsedSeconds = (utils.clock.now() - node.startupTime) / 1000;
                 if (elapsedSeconds < node.startupDelay) {
                     isStartupPhase = true;
                     const remainingSeconds = Math.ceil(node.startupDelay - elapsedSeconds);
@@ -180,7 +180,7 @@ module.exports = function(RED) {
             node.pendingRequests[data.requestId] = {
                 requestId: data.requestId,
                 pointId: data.pointId,
-                timestamp: Date.now(),
+                timestamp: utils.clock.now(),
                 sourceNodeId: data.sourceNodeId,
                 isWrite: true,
                 isStartupPhase: isStartupPhase  // Mark if during startup (errors suppressed)
@@ -193,7 +193,7 @@ module.exports = function(RED) {
                 priority: data.priority,
                 value: data.value,
                 requestId: data.requestId,
-                timestamp: Date.now()
+                timestamp: utils.clock.now()
             };
 
             // Send through WebSocket
@@ -203,7 +203,7 @@ module.exports = function(RED) {
             updateStatus();
             
             // Timeout: if no response after 10 seconds, clean up
-            node.pendingRequests[data.requestId].timeout = setTimeout(() => {
+            node.pendingRequests[data.requestId].timeout = utils.clock.setTimeout(() => {
                 const pending = removePendingRequest(data.requestId);
                 if (pending) {
                     
@@ -249,7 +249,7 @@ module.exports = function(RED) {
 
             node.pendingRequests[data.requestId] = {
                 requestId: data.requestId,
-                timestamp: Date.now(),
+                timestamp: utils.clock.now(),
                 sourceNodeId: data.sourceNodeId,
                 action: "discover"
             };
@@ -257,12 +257,12 @@ module.exports = function(RED) {
             node.send({
                 action: "discover",
                 requestId: data.requestId,
-                timestamp: Date.now()
+                timestamp: utils.clock.now()
             });
             node.stats.sent++;
             updateStatus();
 
-            node.pendingRequests[data.requestId].timeout = setTimeout(() => {
+            node.pendingRequests[data.requestId].timeout = utils.clock.setTimeout(() => {
                 const pending = removePendingRequest(data.requestId);
                 if (!pending) {
                     return;
@@ -310,7 +310,7 @@ module.exports = function(RED) {
                     errorMessage: msg.status?.message || "",
                     requestId: discoveryPending.requestId,
                     message: msg,
-                    timestamp: Date.now()
+                    timestamp: utils.clock.now()
                 });
                 updateStatus();
                 if (done) done();
@@ -373,7 +373,7 @@ module.exports = function(RED) {
                                 error: match.isWrite ? statusMessage : true,
                                 errorMessage: statusMessage,
                                 requestId: match.requestId,
-                                timestamp: Date.now(),
+                                timestamp: utils.clock.now(),
                                 isStartupPhase: match.isStartupPhase  // Pass startup phase flag
                             });
                         } else {
@@ -387,7 +387,7 @@ module.exports = function(RED) {
                                 message: msg,
                                 error: match.isWrite ? null : false,
                                 requestId: match.requestId,
-                                timestamp: msg.timestamp || Date.now(),
+                                timestamp: msg.timestamp || utils.clock.now(),
                                 isStartupPhase: match.isStartupPhase  // Pass startup phase flag
                             });
                         }
@@ -453,7 +453,7 @@ module.exports = function(RED) {
         node.on("close", function(done) {
             // Clear startup timer
             if (node.startupTimer) {
-                clearTimeout(node.startupTimer);
+                utils.clock.clearTimeout(node.startupTimer);
                 node.startupTimer = null;
             }
 
@@ -502,7 +502,7 @@ module.exports = function(RED) {
         // Initialize
         // ====================================================================
         // One-shot timer to guarantee startup delay completes even if no messages arrive
-        node.startupTimer = setTimeout(() => {
+        node.startupTimer = utils.clock.setTimeout(() => {
             if (!node.startupComplete) {
                 node.startupComplete = true;
                 updateStatus();

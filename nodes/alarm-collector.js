@@ -166,13 +166,13 @@ module.exports = function(RED) {
                 node.pendingTriggerDirection = conditionNowMet ? triggerDirection : null;
 
                 if (node.hysteresisTimer) {
-                    clearTimeout(node.hysteresisTimer);
+                    utils.clock.clearTimeout(node.hysteresisTimer);
                     node.hysteresisTimer = null;
                 }
 
                 // Start timer only when condition disagrees with alarm state
                 if (conditionNowMet !== node.alarmState) {
-                    node.hysteresisTimer = setTimeout(() => {
+                    node.hysteresisTimer = utils.clock.setTimeout(() => {
                         if (node.conditionMet !== node.alarmState) {
                             node.alarmState = node.conditionMet;
                             if (node.alarmState) {
@@ -399,7 +399,7 @@ module.exports = function(RED) {
         node.on("close", function(done) {
             // Cleanup timers
             if (node.hysteresisTimer) {
-                clearTimeout(node.hysteresisTimer);
+                utils.clock.clearTimeout(node.hysteresisTimer);
                 node.hysteresisTimer = null;
             }
 
