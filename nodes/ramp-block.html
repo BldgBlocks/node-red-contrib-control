@@ -1,0 +1,82 @@
+<!-- UI Template Section -->
+<script type="text/html" data-template-name="ramp-block">
+    <div class="form-row">
+        <label for="node-input-name" title="Display name shown on the canvas"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-startValue" title="Initial output value"><i class="fa fa-arrow-right"></i> Start Value</label>
+        <input type="number" id="node-input-startValue" placeholder="0" step="any">
+    </div>
+    <div class="form-row">
+        <label for="node-input-targetValue" title="Target output value"><i class="fa fa-bullseye"></i> Target Value</label>
+        <input type="number" id="node-input-targetValue" placeholder="100" step="any">
+    </div>
+    <div class="form-row">
+        <label for="node-input-rate" title="Ramp rate (units per second, > 0)"><i class="fa fa-tachometer"></i> Rate (units/s)</label>
+        <input type="number" id="node-input-rate" placeholder="1" min="0.01" step="any">
+    </div>
+    <div class="form-row">
+        <label for="node-input-holdAtTarget" title="Hold at target when reached"><i class="fa fa-pause"></i> Hold at Target</label>
+        <input type="checkbox" id="node-input-holdAtTarget" style="display:inline-block; width:auto; vertical-align:top;">
+    </div>
+</script>
+
+<!-- JavaScript Section -->
+<script type="text/javascript">
+    RED.nodes.registerType("ramp-block", {
+        category: "bldgblocks control",
+        color: "#301934",
+        defaults: {
+            name: { value: "" },
+            startValue: { value: 0, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && isFinite(parseFloat(v)); } },
+            targetValue: { value: 100, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && isFinite(parseFloat(v)); } },
+            rate: { value: 1, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && parseFloat(v) > 0 && isFinite(parseFloat(v)); } },
+            holdAtTarget: { value: false }
+        },
+        inputs: 1,
+        outputs: 1,
+        inputLabels: ["trigger"],
+        outputLabels: ["ramped value"],
+        icon: "font-awesome/fa-line-chart",
+        paletteLabel: "ramp",
+        label: function() {
+            return this.name || "ramp";
+        }
+    });
+</script>
+
+<!-- Help Section -->
+<script type="text/markdown" data-help-name="ramp-block">
+Generates a linear ramp from a start value to a target value at a configurable rate.
+
+### Inputs
+: context (string) : Configures settings (`"target"`, `"rate"`, `"reset"`). Unmatched values trigger error.
+: payload (number) : New target value for `"target"` context, or ramp rate for `"rate"` context.
+: payload (boolean) : `true` for `"reset"` to snap back to start value.
+: payload (number) : Any numeric input sets the target and starts ramping.
+
+### Outputs
+: payload (number) : Current ramped value, updated every 100ms while ramping.
+: Other properties (e.g., `msg.topic`) from the input message are preserved.
+
+### Properties
+: startValue (number) : Initial output value when reset.
+: targetValue (number) : Target output value.
+: rate (number) : Ramp rate in units per second (> 0).
+: holdAtTarget (boolean) : Hold at target when reached (default: false, continues ramping).
+
+### Details
+Ramps linearly from `startValue` to `targetValue` at the configured `rate` (units/s). Any numeric input sets a new target and starts the ramp. The output updates every 100ms while the current value differs from the target.
+
+Use cases: setpoint ramping (avoid thermal shock), staged equipment spin-up, gradual damper positioning, anti-short-cycle load ramping.
+
+### Status
+- Green (dot): Configuration update or ramp progress
+- Red (ring): Error
+- Yellow (ring): Warning
+
+### References
+- [Node-RED Documentation](https://nodered.org/docs/)
+- [GitHub Repository](https://github.com/BldgBlocks/node-red-contrib-buildingblocks-control.git)
+</script>
