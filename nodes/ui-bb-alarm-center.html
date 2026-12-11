@@ -104,11 +104,15 @@ Dashboard 2.0 widget for the Alarm Control Center. Three panels:
 - **Unsilence** removes an active silence
 - Recently cleared alarms stay visible (dimmed) for one hour
 
-### Panel 2 — Notification Preferences
-Per-topic channel selection and minimum priority. Stored on the alarm registry.
+### Panel 2 — Notification Rules
+Per-topic rules written as sentences: "When alarm [mentions a keyword] is at least [priority] → [what happens]".
+- Keyword narrows the rule to alarms whose title contains it (empty = any alarm on the topic)
+- Priority floor: the rule applies when the alarm priority meets it
+- Action chips add overrides: **Escalate tier** (notify an extra tier immediately, tier 1 still notifies normally), **Bypass quiet hours**, **Custom escalation** (per-step tier/delay/repeat ladder replacing the global schedule)
+- An alarm matches the rule with the highest priority it meets; topics without rules notify at all priorities
 
 ### Panel 3 — Roster & Escalation
-- People list: name, tier (1 = first responder, 2 = backup, 3 = manager), apprise target URLs, quiet hours
+- People list: name, tier (1 = first responder, 2 = backup, 3 = manager), apprise target URLs (comma-separated, e.g. `ntfy://localhost/topic`), quiet hours
 - Escalation ladder per priority: tier schedule + repeat intervals
 
 ### Configuration

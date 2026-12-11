@@ -13,8 +13,9 @@
 //
 // Three panels (rendered by the UMD frontend):
 //   1. Active Alarms — list w/ ack / silence / unsilence buttons
-//   2. Notification Rules — per-topic adaptive-sentence rules (priority
-//      floor + notifyTier / bypassQuietHours / ladder overrides)
+//   2. Notification Rules — per-topic adaptive-sentence rules (keyword
+//      match + priority floor + escalateTier / bypassQuietHours / ladder
+//      overrides)
 //   3. Roster & Escalation — people list + escalation ladder editor
 //
 // The widget listens to bldgblocks:alarms:state-change directly (same bus

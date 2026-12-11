@@ -31,6 +31,34 @@ The help section of every node describes the expected msg.context (data tag) for
 ##### Example
 An 'and' block set to 4 slots must recieve `true` values on each inX at some point to evaluate to a `true` output. Where as, an 'or' block set to 4 inputs could have any input trigger a `true` evaluation. However, a remaining `true` would prevent evaluating to `false`. So the flow may look like 4 small tagging nodes configured in1,in2,in3,in4 connecting to the 'and' block and just wiring your branches of logic to those inputs. You can also negate or have multiple connected to an input and you can watch as each comes in to evaluate. Just try to keep it clean.
 
+## Alarm Control Center
+A complete alarm system for buildings, built from four cooperating nodes plus a Dashboard 2.0 widget:
+
+- **alarm-collector** — watches a point (or any condition) and publishes alarm events on the `bldgblocks:alarms:state-change` bus with topic, priority (urgent/high/normal/low), title, message, and value.
+- **alarm-service** — stateless relay and delivery engine. Tracks active alarms, enriches events with ack/silence/escalation state, runs the escalation ladder and an anti-spam gate (rate limiting with coalescing, storm detection), and delivers notifications via [apprise](https://github.com/caronc/apprise) or emits plans for your own flow.
+- **alarm-config** — the master registry. Owns and persists the roster (people + tiers), notification rules, and escalation policy to `~/.bldgblocks/alarms/`.
+- **alarm-center** (Dashboard 2.0 widget) — the operator's view: acknowledge and silence alarms, tune notification rules, and manage the people roster from the dashboard.
+
+### The widget
+![Alarm Control Center — alarms, notification rules, and roster panels](docs/images/alarm-center.gif)
+
+The three panels, scrolling:
+
+1. **Alarms** — active alarms sorted by priority, with one-click acknowledge and silence. Recently cleared alarms stay visible (dimmed) for an hour.
+2. **Notification Rules** — rules written as sentences: *"When alarm [mentions a keyword] is at least [priority] → [what happens]"*. Action chips add overrides — escalate an extra tier immediately, bypass quiet hours, or use a custom escalation ladder.
+3. **People & Escalation** — the roster assigns people to tiers (1 = first responder, 2 = backup, 3 = management). Unacknowledged alarms re-notify higher tiers on the escalation ladder until someone acknowledges.
+
+### Delivery with apprise
+Notifications are delivered through [apprise](https://github.com/caronc/apprise), which runs locally on the same machine as Node-RED and handles every transport. Each person's targets are full apprise URLs — for ntfy:
+
+```
+ntfy://localhost/topic   # local ntfy server
+ntfy://host/topic        # remote ntfy server
+ntfy://topic             # public ntfy.sh
+```
+
+apprise supports 100+ services (Telegram, Pushover, email, Slack, Gotify, ...) — whatever URL you type is passed straight to the apprise CLI. Prefer wiring your own delivery? Set the alarm-service to **Direct** mode and it emits notification plans on its second output instead.
+
 ## Install
 ##### Via NodeRED Palette Manager
 

@@ -141,7 +141,7 @@ Send via wired input (the future dashboard widget sends the same shapes):
 - `{ context: "silence", alarmKey: "...", minutes: 30 }` — Suppress notifications for a duration
 - `{ context: "unsilence", alarmKey: "..." }` — Remove the silence
 - `{ context: "roster", payload: [{ id, name, tier, targets: [...] }] }` — Replace the roster (stored on the registry)
-- `{ context: "prefs", payload: { "Alarms_HVAC": [ { name, minPriority, notifyTier, bypassQuietHours, ladder } ] } }` — Replace notification rules (per topic, ordered list)
+- `{ context: "prefs", payload: { "Alarms_HVAC": [ { name, match, minPriority, escalateTier, bypassQuietHours, ladder } ] } }` — Replace notification rules (per topic, ordered list)
 
 ### References
 - Pair with [alarm-collector] nodes to monitor conditions
