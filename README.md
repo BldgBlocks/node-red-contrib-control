@@ -40,9 +40,9 @@ A complete alarm system for buildings, built from four cooperating nodes plus a 
 - **alarm-center** (Dashboard 2.0 widget) — the operator's view: acknowledge and silence alarms, tune notification rules, and manage the people roster from the dashboard.
 
 ### The widget
-![Alarm Control Center — alarms, notification rules, and roster panels](docs/images/alarm-center-v2.gif)
+![Alarm Control Center — alarms, notification rules, and roster panels](docs/images/alarm-center-v3.gif)
 
-The three panels, scrolling:
+The three panels, cycling:
 
 1. **Alarms** — active alarms sorted by priority, with one-click acknowledge and silence. Recently cleared alarms stay visible (dimmed) for an hour.
 2. **Notification Rules** — rules written as sentences: *"When alarm [mentions a keyword] is at least [priority] → [what happens]"*. Action chips add overrides — escalate an extra tier immediately, bypass quiet hours, or use a custom escalation ladder.
