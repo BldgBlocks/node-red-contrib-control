@@ -29,15 +29,22 @@
     <div class="form-row">
         <label for="node-input-deliveryMode"><i class="fa fa-bell"></i> Notification Delivery</label>
         <select id="node-input-deliveryMode">
-            <option value="apprise">Apprise API (POST to URL)</option>
+            <option value="apprise">Apprise CLI (subprocess)</option>
             <option value="direct">Direct (msg.notify output)</option>
         </select>
     </div>
 
-    <div class="form-row" id="apprise-url-row">
-        <label for="node-input-appriseUrl"><i class="fa fa-link"></i> Apprise URL</label>
-        <input type="text" id="node-input-appriseUrl" placeholder="http://127.0.0.1:8000/notify/...">
+    <div class="form-row" id="apprise-cli-row">
+        <label for="node-input-appriseCli"><i class="fa fa-terminal"></i> Apprise CLI Path</label>
+        <input type="text" id="node-input-appriseCli" placeholder="apprise (or /home/you/.venvs/apprise/bin/apprise)">
     </div>
+    <div class="form-tips" id="apprise-cli-tips"><i class="fa fa-info-circle"></i> Path to the apprise executable. Each target URL is delivered with one CLI invocation; failures retry once after 5s.</div>
+
+    <div class="form-row" id="apprise-targets-row">
+        <label for="node-input-appriseTargets"><i class="fa fa-link"></i> Fallback Targets</label>
+        <input type="text" id="node-input-appriseTargets" placeholder="ntfy://ntfy.sh/my-topic, gotify://host/topic">
+    </div>
+    <div class="form-tips" id="apprise-targets-tips"><i class="fa fa-info-circle"></i> Comma-separated apprise URLs notified when the roster has no tier-1 member for an alarm. Also used for coalesced summaries.</div>
 
     <div class="form-row">
         <label for="node-input-rateLimitMax"><i class="fa fa-tachometer"></i> Anti-spam: max notifications per topic per window</label>
@@ -63,7 +70,8 @@
             filterTopic: { value: "" },
             filterPriority: { value: "" },
             deliveryMode: { value: "apprise" },
-            appriseUrl: { value: "" },
+            appriseCli: { value: "" },
+            appriseTargets: { value: "" },
             rateLimitMax: { value: "" },
             rateLimitWindowMs: { value: "" },
             stormCount: { value: "" },
@@ -77,12 +85,14 @@
             return this.name || "alarm-service";
         },
         oneditprepare: function() {
-            function syncAppriseRow() {
+            function syncAppriseRows() {
                 const mode = $("#node-input-deliveryMode").val();
-                $("#apprise-url-row").toggle(mode === "apprise");
+                const isApprise = mode === "apprise";
+                $("#apprise-cli-row, #apprise-cli-tips").toggle(isApprise);
+                $("#apprise-targets-row, #apprise-targets-tips").toggle(isApprise);
             }
-            $("#node-input-deliveryMode").on("change", syncAppriseRow);
-            syncAppriseRow();
+            $("#node-input-deliveryMode").on("change", syncAppriseRows);
+            syncAppriseRows();
         }
     });
 </script>
@@ -97,8 +107,10 @@ alarm registry (master), and runs the escalation ladder + anti-spam gate.
 - **Alarm Registry (master)**: The alarm-config node owning acks, roster, and preferences. Required for ack/silence commands and escalation.
 - **Filter by Topic** (optional): Only relay alarms matching a specific topic (e.g., "Alarms_HVAC")
 - **Filter by Priority** (optional): Only relay alarms with specific priority level
-- **Notification Delivery**: `Apprise API` (service POSTs plans to your Apprise URL) or `Direct` (plans emitted on the notifications output for your flow to deliver)
-- **Anti-spam**: rate limit (max notifications per topic per window, excess coalesced) and storm detection (distinct alarms in a short window → one "alarm storm" notification, individual sends suppressed)
+- **Notification Delivery**: `Apprise CLI` (spawns the apprise executable once per target URL, retry once on failure) or `Direct` (plans emitted on the notifications output for your flow to deliver)
+- **Apprise CLI Path**: Path to the apprise executable (default: `apprise` on PATH — e.g. `/home/you/.venvs/apprise/bin/apprise` for a venv install)
+- **Fallback Targets**: Comma-separated apprise URLs (e.g. `ntfy://ntfy.sh/my-topic`) notified when the roster has no tier-1 member for an alarm, and for coalesced rate-limit summaries
+- **Anti-spam**: rate limit (max notifications per topic per window, excess coalesced into a summary) and storm detection (distinct alarms in a short window → one "alarm storm" notification, individual sends suppressed). Gating suppresses notification delivery only — the relay output is always faithful.
 
 ### Outputs
 1. **alarm events** — relay messages:
@@ -106,7 +118,7 @@ alarm registry (master), and runs the escalation ladder + anti-spam gate.
    - **status** (object): `{ state: "active" | "cleared", transition: "false → true" | "true → false" }`
    - **activeAlarmCount** (number): Current number of active alarms being tracked
    - **alarmKey** (string): `topic:nodeId` key for ack/silence commands
-2. **notifications** — only used in Direct mode: `{ notify: plan }` where plan is `{ alarmKey, title, message, priority, escalationLevel, escalationTier, isRepeat, targets, ... }`
+2. **notifications** — only used in Direct mode: `{ notify: plan }` where plan is `{ alarmKey, title, message, priority, escalationLevel, escalationTier, isRepeat, targets, ... }`. In Apprise CLI mode, plans are delivered internally (one CLI spawn per target) and this output stays empty.
 
 ### How It Works
 1. Listens to `bldgblocks:alarms:state-change` event emitted by all collectors

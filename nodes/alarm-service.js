@@ -9,7 +9,10 @@
 //   - Routes commands (ack / silence / unsilence / roster / prefs) to the
 //     alarm-config master node, which owns persistence
 //   - Escalation ladder + anti-spam gate run here on a utils.clock timer
-//     (simulated-time testable); notification delivery is Phase B
+//     (simulated-time testable)
+//   - Notification delivery (Phase B): apprise mode shells out to the
+//     apprise CLI (one spawn per target URL, retry on failure); direct mode
+//     emits plans on the notifications output
 //
 // No backward-compatibility shims: this package owns every flow that uses
 // it. The relay output shape is preserved (msg.alarm, msg.status,
@@ -19,9 +22,25 @@
 module.exports = function(RED) {
     const utils = require("./utils")(RED);
     const alarmCore = require("../lib/alarm-core");
+    const { spawn } = require("child_process");
 
     // How often the escalation/gate sweep runs.
     const SWEEP_INTERVAL_MS = 15 * 1000;
+
+    // Apprise CLI delivery tuning. The CLI path is configurable per node
+    // (appriseCli config field); this is the fallback when unset.
+    const APPRICE_CLI_DEFAULT = "apprise";
+    const APPRICE_TIMEOUT_MS = 30 * 1000;
+    const APPRICE_RETRY_DELAY_MS = 5 * 1000;
+    const APPRICE_MAX_ATTEMPTS = 2;
+
+    // Map alarm priority → apprise notification type (-n flag).
+    const APPRICE_TYPE = {
+        urgent: "failure",
+        high: "warning",
+        normal: "info",
+        low: "info"
+    };
 
     function AlarmServiceNode(config) {
         RED.nodes.createNode(this, config);
@@ -32,11 +51,25 @@ module.exports = function(RED) {
         node.filterTopic = config.filterTopic || "";  // Optional: only listen to alarms with this topic
         node.filterPriority = config.filterPriority || "";  // Optional: only listen to this priority
 
-        // Delivery mode: "apprise" (Phase B) or "direct" (msg.notify output).
-        // Phase A: plans are built but only logged; output 2 exists for
-        // direct mode wiring.
+        // Delivery mode: "apprise" (CLI subprocess) or "direct" (msg.notify
+        // output). In apprise mode the gate suppresses delivery but never
+        // the relay; in direct mode the gate is advisory only (the wired
+        // flow decides).
         node.deliveryMode = config.deliveryMode === "direct" ? "direct" : "apprise";
-        node.appriseUrl = config.appriseUrl || "";
+        // Path to the apprise CLI executable.
+        node.appriseCli = (config.appriseCli || "").trim() || APPRICE_CLI_DEFAULT;
+        // Fallback target(s) when the roster has no tier-1 member: one or
+        // more comma-separated apprise URLs (e.g. ntfy://ntfy.sh/<topic>).
+        node.appriseTargetsRaw = config.appriseTargets || "";
+
+        // Test seam: tests replace this with a stub before loading flows.
+        node._spawn = spawn;
+
+        // Delivery attempt queue. Each entry is { plan, attempt }. Retries
+        // are scheduled on the real clock (network I/O must not block the
+        // simulated-time sweep).
+        node.deliveryQueue = [];
+        node.deliveryTimer = null;
 
         // Runtime state
         node.activeAlarms = new Map();  // Map of alarmKey → record (from alarm-core)
@@ -109,9 +142,8 @@ module.exports = function(RED) {
                 node.escalationFired.delete(key);
 
                 // Anti-spam gate: transitions are the primary send trigger.
-                // Phase A: the gate is evaluated and logged but does NOT
-                // suppress the relay output — relay fidelity comes first.
-                // Phase B applies gating to notification delivery only.
+                // The gate suppresses NOTIFICATION DELIVERY only — the relay
+                // output below is always faithful (relay fidelity first).
                 const gateResult = alarmCore.gateCheck(node.gate, eventData, now);
                 if (gateResult.reason === "storm-declared") {
                     node.warn(`Alarm storm detected (${alarmCore.DEFAULT_GATE.stormCount}+ distinct alarms) — individual notifications suppressed`);
@@ -119,6 +151,12 @@ module.exports = function(RED) {
 
                 updateStatus();
                 sendEnriched(record, "active", eventData);
+
+                if (gateResult.deliver) {
+                    notifyTransition(eventData, record, now);
+                } else if (gateResult.reason !== "ok") {
+                    node.log(`[gate] ${gateResult.reason}: notification suppressed for ${key}`);
+                }
 
             } else if (transition === "cleared") {
                 const m = master();
@@ -132,6 +170,35 @@ module.exports = function(RED) {
             // transition === null: duplicate event, no output (collectors
             // already dedupe on their side; this is belt-and-braces).
         };
+
+        /**
+         * Build + deliver the initial (tier 1) notification for a fresh
+         * trigger. Roster/prefs come from the master; when no roster member
+         * claims tier 1, the node-level apprise fallback targets apply
+         * (apprise mode only — direct mode flows wire their own targets).
+         */
+        function notifyTransition(eventData, record, now) {
+            const roster = master() ? master().getRoster() : [];
+            const prefs = master() ? master().getPrefs() : {};
+            const resolvedPrefs = alarmCore.resolvePrefs(prefs, eventData);
+
+            let targets = alarmCore.resolveTargets(roster, eventData, 1);
+            if (targets.length === 0 && node.deliveryMode === "apprise") {
+                // Fallback: notify the node's own apprise target(s) when no
+                // roster member claims tier 1. Comma-separated supported.
+                targets = appriseFallbackTargets();
+            }
+            if (targets.length === 0) {
+                return;
+            }
+
+            const plan = alarmCore.buildNotificationPlan(
+                eventData, record, targets, null, resolvedPrefs, now
+            );
+            if (plan) {
+                deliverPlan(plan);
+            }
+        }
 
         // ====================================================================
         // Status + enriched output
@@ -236,29 +303,160 @@ module.exports = function(RED) {
                 }
             }
 
-            // Coalesced summaries whose rate-limit window has closed.
+            // Coalesced summaries whose rate-limit window has closed:
+            // deliver one summary notification per topic (apprise mode).
             for (const summary of alarmCore.drainCoalesced(node.gate, now)) {
                 node.status({
                     fill: "yellow",
                     shape: "ring",
                     text: `coalesced ${summary.count} alarms for ${summary.topic}`
                 });
+                if (node.deliveryMode === "apprise") {
+                    const summaryTargets = appriseFallbackTargets();
+                    if (summaryTargets.length > 0) {
+                        deliverPlan({
+                            alarmKey: `coalesced:${summary.topic}`,
+                            title: `Alarm summary: ${summary.count} notification(s) coalesced`,
+                            message: `Topic "${summary.topic}" exceeded its rate limit; ${summary.count} notification(s) were coalesced into this summary.`,
+                            priority: "normal",
+                            topic: summary.topic,
+                            escalationLevel: 0,
+                            escalationTier: null,
+                            isRepeat: false,
+                            acknowledged: false,
+                            value: null,
+                            units: "",
+                            timestamp: new Date(now).toISOString(),
+                            targets: summaryTargets
+                        });
+                    }
+                }
             }
 
             updateStatus();
         }
 
+        /**
+         * Node-level apprise fallback targets: comma-separated URLs from
+         * the appriseTargets config field, used when the roster has no
+         * tier-1 member for an event.
+         */
+        function appriseFallbackTargets() {
+            if (!node.appriseTargetsRaw) {
+                return [];
+            }
+            return node.appriseTargetsRaw
+                .split(",")
+                .map(t => t.trim())
+                .filter(t => t !== "");
+        }
+
         // ====================================================================
-        // Notification delivery (Phase A: apprise POST stub + direct output)
+        // Notification delivery (Phase B)
+        //
+        // apprise mode: spawn the apprise CLI once per target URL with
+        // retry on failure. direct mode: emit { notify: plan } on output 2.
+        // Retries use the REAL clock (network I/O must not interact with
+        // simulated time); tests stub node._spawn to capture invocations.
         // ====================================================================
         function deliverPlan(plan) {
             if (node.deliveryMode === "direct") {
                 node.send([{ notify: plan }, null]);
                 return;
             }
-            // Apprise mode: Phase B wires the HTTP POST. For now, log so the
-            // plan is visible and testable without a network dependency.
-            node.log(`[apprise] notification plan: ${plan.title} → ${plan.targets.length} target(s)`);
+            // One CLI invocation per target URL.
+            for (const target of plan.targets) {
+                enqueueDelivery({ plan, target, attempt: 1 });
+            }
+        }
+
+        function enqueueDelivery(entry) {
+            node.deliveryQueue.push(entry);
+            if (node.deliveryTimer === null) {
+                pumpDeliveryQueue();
+            }
+        }
+
+        function pumpDeliveryQueue() {
+            node.deliveryTimer = null;
+            while (node.deliveryQueue.length > 0) {
+                const entry = node.deliveryQueue.shift();
+                sendViaApprise(entry.plan, entry.target, entry.attempt);
+            }
+        }
+
+        function scheduleRetry(entry) {
+            setTimeout(() => {
+                node.deliveryQueue.push(entry);
+                if (node.deliveryTimer === null) {
+                    pumpDeliveryQueue();
+                }
+            }, APPRICE_RETRY_DELAY_MS);
+        }
+
+        /**
+         * Spawn the apprise CLI for one target URL. On failure, retry up to
+         * APPRICE_MAX_ATTEMPTS total, then warn and drop (alarms are
+         * re-notified by the escalation ladder anyway).
+         */
+        function sendViaApprise(plan, target, attempt) {
+            const type = APPRICE_TYPE[plan.priority] || "info";
+            const body = plan.message
+                ? `${plan.title}\n${plan.message}`
+                : plan.title;
+
+            let settled = false;
+            let child;
+            try {
+                child = node._spawn(node.appriseCli, [
+                    "--title", plan.title,
+                    "--body", body,
+                    "--notification-type", type,
+                    target
+                ]);
+            } catch (err) {
+                settled = true;
+                handleAppriseFailure(plan, target, attempt, `spawn failed: ${err.message}`);
+                return;
+            }
+
+            let stderr = "";
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    try { child.kill("SIGKILL"); } catch (e) { /* already gone */ }
+                    handleAppriseFailure(plan, target, attempt, "timed out");
+                }
+            }, APPRICE_TIMEOUT_MS);
+
+            if (child.stderr) {
+                child.stderr.on("data", d => { stderr += d.toString(); });
+            }
+            child.on("error", err => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                handleAppriseFailure(plan, target, attempt, `spawn error: ${err.message}`);
+            });
+            child.on("close", code => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (code === 0) {
+                    node.log(`[apprise] delivered "${plan.title}" to ${target} (attempt ${attempt})`);
+                } else {
+                    handleAppriseFailure(plan, target, attempt, `exit ${code}: ${stderr.trim().slice(0, 200)}`);
+                }
+            });
+        }
+
+        function handleAppriseFailure(plan, target, attempt, reason) {
+            if (attempt < APPRICE_MAX_ATTEMPTS) {
+                node.warn(`[apprise] delivery failed for "${plan.title}" → ${target} (${reason}) — retrying`);
+                scheduleRetry({ plan, target, attempt: attempt + 1 });
+            } else {
+                node.warn(`[apprise] delivery failed for "${plan.title}" → ${target} (${reason}) — giving up after ${attempt} attempt(s)`);
+            }
         }
 
         // ====================================================================
@@ -420,6 +618,10 @@ module.exports = function(RED) {
                 node.sweepTimer = null;
             }
 
+            // Drop pending deliveries (in-flight CLI children are left to
+            // finish; their callbacks are no-ops once settled).
+            node.deliveryQueue.length = 0;
+
             // Clear active alarms map
             node.activeAlarms.clear();
             node.escalationFired.clear();
@@ -429,6 +631,6 @@ module.exports = function(RED) {
     }
 
     // Two outputs: 1 = alarm relay (existing contract), 2 = notifications
-    // (direct mode only; Apprise mode delivers internally in Phase B).
+    // (direct mode only; apprise mode delivers internally via CLI).
     RED.nodes.registerType("alarm-service", AlarmServiceNode);
 };
