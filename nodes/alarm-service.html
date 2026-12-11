@@ -5,6 +5,12 @@
     </div>
 
     <div class="form-row">
+        <label for="node-input-alarmConfig"><i class="fa fa-database"></i> Alarm Registry ID (master)</label>
+        <input type="text" id="node-input-alarmConfig" placeholder="alarm-config node ID">
+    </div>
+    <div class="form-tips"><i class="fa fa-info-circle"></i> The registry owns acks, roster, and preferences. Required for ack/silence commands and escalation.</div>
+
+    <div class="form-row">
         <label for="node-input-filterTopic"><i class="fa fa-filter"></i> Filter by Topic (optional)</label>
         <input type="text" id="node-input-filterTopic" placeholder="Leave blank to relay all topics">
     </div>
@@ -19,6 +25,32 @@
             <option value="low">Low</option>
         </select>
     </div>
+
+    <div class="form-row">
+        <label for="node-input-deliveryMode"><i class="fa fa-bell"></i> Notification Delivery</label>
+        <select id="node-input-deliveryMode">
+            <option value="apprise">Apprise API (POST to URL)</option>
+            <option value="direct">Direct (msg.notify output)</option>
+        </select>
+    </div>
+
+    <div class="form-row" id="apprise-url-row">
+        <label for="node-input-appriseUrl"><i class="fa fa-link"></i> Apprise URL</label>
+        <input type="text" id="node-input-appriseUrl" placeholder="http://127.0.0.1:8000/notify/...">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-rateLimitMax"><i class="fa fa-tachometer"></i> Anti-spam: max notifications per topic per window</label>
+        <input type="number" id="node-input-rateLimitMax" placeholder="5" style="width:80px">
+        <label for="node-input-rateLimitWindowMs" style="width:auto;margin-left:10px">window (ms)</label>
+        <input type="number" id="node-input-rateLimitWindowMs" placeholder="300000" style="width:100px">
+    </div>
+    <div class="form-row">
+        <label for="node-input-stormCount"><i class="fa fa-bolt"></i> Storm: distinct alarms within</label>
+        <input type="number" id="node-input-stormCount" placeholder="10" style="width:80px">
+        <label for="node-input-stormWindowMs" style="width:auto;margin-left:10px">window (ms)</label>
+        <input type="number" id="node-input-stormWindowMs" placeholder="60000" style="width:100px">
+    </div>
 </script>
 
 <script type="text/javascript">
@@ -27,67 +59,77 @@
         color: "#800020",
         defaults: {
             name: { value: "" },
+            alarmConfig: { value: "" },
             filterTopic: { value: "" },
-            filterPriority: { value: "" }
+            filterPriority: { value: "" },
+            deliveryMode: { value: "apprise" },
+            appriseUrl: { value: "" },
+            rateLimitMax: { value: "" },
+            rateLimitWindowMs: { value: "" },
+            stormCount: { value: "" },
+            stormWindowMs: { value: "" }
         },
-        inputs: 0,
-        outputs: 1,
-        outputLabels: ["alarm events"],
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["alarm events", "notifications"],
         icon: "font-awesome/fa-bell",
         label: function() {
             return this.name || "alarm-service";
+        },
+        oneditprepare: function() {
+            function syncAppriseRow() {
+                const mode = $("#node-input-deliveryMode").val();
+                $("#apprise-url-row").toggle(mode === "apprise");
+            }
+            $("#node-input-deliveryMode").on("change", syncAppriseRow);
+            syncAppriseRow();
         }
     });
 </script>
 
 <script type="text/markdown" data-help-name="alarm-service">
-Listens to alarm events from all collectors and relays them downstream with status information.
+Stateless relay/filter over the alarm event bus. Tracks active alarms,
+enriches events with ack/silence/escalation state, routes commands to the
+alarm registry (master), and runs the escalation ladder + anti-spam gate.
 
 ### Configuration
 - **Node Name**: Display name for this relay instance
+- **Alarm Registry (master)**: The alarm-config node owning acks, roster, and preferences. Required for ack/silence commands and escalation.
 - **Filter by Topic** (optional): Only relay alarms matching a specific topic (e.g., "Alarms_HVAC")
 - **Filter by Priority** (optional): Only relay alarms with specific priority level
+- **Notification Delivery**: `Apprise API` (service POSTs plans to your Apprise URL) or `Direct` (plans emitted on the notifications output for your flow to deliver)
+- **Anti-spam**: rate limit (max notifications per topic per window, excess coalesced) and storm detection (distinct alarms in a short window → one "alarm storm" notification, individual sends suppressed)
 
 ### Outputs
-Single output with status included in message:
-- **payload** (object): Full alarm event data with topic, priority, title, message, etc.
-- **status** (object): `{ state: "triggered" | "cleared", transition: "false → true" | "true → false" }`
-- **activeAlarmCount** (number): Current number of active alarms being tracked
-- **alarmKey** (string): Topic or auto-generated ID for grouping related alarms
+1. **alarm events** — relay messages:
+   - **alarm** (object): Full alarm event data (topic, priority, title, message, value, ...) enhanced in place with `acknowledged`, `ackBy`, `ackAt`, `silencedUntil`, `escalationLevel`
+   - **status** (object): `{ state: "active" | "cleared", transition: "false → true" | "true → false" }`
+   - **activeAlarmCount** (number): Current number of active alarms being tracked
+   - **alarmKey** (string): `topic:nodeId` key for ack/silence commands
+2. **notifications** — only used in Direct mode: `{ notify: plan }` where plan is `{ alarmKey, title, message, priority, escalationLevel, escalationTier, isRepeat, targets, ... }`
 
 ### How It Works
 1. Listens to `bldgblocks:alarms:state-change` event emitted by all collectors
 2. Filters alarms by topic and priority (if configured)
-3. Tracks state transitions (cleared→alarmed or alarmed→cleared)
-4. Includes transition state in `msg.status` for downstream routing logic
-5. Updates status showing number of active alarms
+3. Tracks state transitions and enriches `msg.alarm` with master state
+4. Runs an escalation sweep: unacked active alarms advance through the ladder (tier 1 → 2 → 3) with configurable repeats
+5. Gates all notifications: dedupe, per-topic rate limit with coalescing, storm suppression
 
 ### Status
 - **Green dot**: Service running, no current alarms
-- **Yellow ring**: Multiple alarms active
-- **Red ring**: Alarm(s) active
-
-### Downstream Routing
-
-Route using `msg.status.state` field:
-
-```
-[alarm-service]
-    ├─ [Switch node] → status.state == "triggered"
-    │  ├─ [Format for ntfy] → [HTTP POST] → ntfy.sh (push notification)
-    │  ├─ [InfluxDB out] → InfluxDB (record alarm trigger)
-    │  └─ [Email] → Send alert email
-    │
-    └─ [Switch node] → status.state == "cleared"
-       ├─ [Format for ntfy] → [HTTP POST] → ntfy.sh (all clear)
-       └─ [InfluxDB out] → InfluxDB (record alarm cleared)
-```
+- **Yellow ring**: Alarms active but all acknowledged
+- **Red ring**: Unacknowledged alarm(s) active
 
 ### Control Messages
 
-Send control messages via wired input (optional):
-- `{ context: "getStatus" }` — Returns array of active alarms
+Send via wired input (the future dashboard widget sends the same shapes):
+- `{ context: "getStatus" }` — Returns array of active alarms with ack state
 - `{ context: "clearAll", payload: true }` — Clears alarm tracking (for testing/reset)
+- `{ context: "ack", alarmKey: "Alarms_HVAC:node123", user: "franklin" }` — Acknowledge an alarm
+- `{ context: "silence", alarmKey: "...", minutes: 30 }` — Suppress notifications for a duration
+- `{ context: "unsilence", alarmKey: "..." }` — Remove the silence
+- `{ context: "roster", payload: [{ id, name, tier, targets: [...] }] }` — Replace the roster (stored on the registry)
+- `{ context: "prefs", payload: { "Alarms_HVAC": { channels: [...], minPriority: "normal" } } }` — Replace notification preferences
 
 ### References
 - Pair with [alarm-collector] nodes to monitor conditions

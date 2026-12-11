@@ -5,12 +5,19 @@ const alarmConfigNode = require("../nodes/alarm-config");
 const alarmServiceNode = require("../nodes/alarm-service");
 
 function buildServiceFlow(overrides = {}, serviceOverrides = {}) {
+    // NOTE: x/y coordinates are required on flow nodes. Node-RED classifies
+    // any node WITHOUT x/y as a config node (flows/util.js), and the config
+    // startup loop treats any property value matching a config-node id as a
+    // self-reference — e.g. name: "svc" on id: "svc" triggers a spurious
+    // "Circular config node dependency detected" error.
     return [
         { id: "f1", type: "tab" },
         { id: "ac1", z: "f1", type: "alarm-config", name: "test-registry" },
         {
             id: "collector",
             z: "f1",
+            x: 100,
+            y: 100,
             type: "alarm-collector",
             name: "attic-humidity",
             alarmConfig: "ac1",
@@ -40,14 +47,17 @@ function buildServiceFlow(overrides = {}, serviceOverrides = {}) {
         {
             id: "svc",
             z: "f1",
+            x: 300,
+            y: 100,
             type: "alarm-service",
             name: "alarm-relay",
             filterTopic: "",
             filterPriority: "",
-            wires: [["out"]],
+            wires: [["out"], ["notifyOut"]],
             ...serviceOverrides
         },
-        { id: "out", z: "f1", type: "helper" }
+        { id: "out", z: "f1", x: 500, y: 100, type: "helper" },
+        { id: "notifyOut", z: "f1", x: 500, y: 160, type: "helper" }
     ];
 }
 
@@ -190,7 +200,10 @@ describe("alarm-service integration", function () {
             });
             const cleared = await message;
             assert.strictEqual(cleared.activeAlarmCount, 1);
-            assert.strictEqual(service.activeAlarms.size, 1);
+            // The cleared record stays in the map (state=false) until pruned
+            // by the sweep after the "recently cleared" window — the GUI
+            // shows recently-cleared alarms, so retention is intentional.
+            assert.strictEqual(service.activeAlarms.size, 2);
             done();
         });
     });
