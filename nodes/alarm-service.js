@@ -182,7 +182,9 @@ module.exports = function(RED) {
             const prefs = master() ? master().getPrefs() : {};
             const resolvedPrefs = alarmCore.resolvePrefs(prefs, eventData);
 
-            let targets = alarmCore.resolveTargets(roster, eventData, 1);
+            // Rule override: tier 1 as usual, plus the rule's escalateTier
+            // ("escalate to tier N immediately") when set.
+            let targets = alarmCore.resolveInitialTargets(roster, eventData, resolvedPrefs);
             if (targets.length === 0 && node.deliveryMode === "apprise") {
                 // Fallback: notify the node's own apprise target(s) when no
                 // roster member claims tier 1. Comma-separated supported.
@@ -284,7 +286,8 @@ module.exports = function(RED) {
                     fired = new Map();
                     node.escalationFired.set(key, fired);
                 }
-                const due = alarmCore.dueEscalationSteps(record, now, escalationPolicy(), fired);
+                const resolvedPrefs = alarmCore.resolvePrefs(prefs, record.lastEvent);
+                const due = alarmCore.dueEscalationSteps(record, now, escalationPolicy(), fired, resolvedPrefs);
                 for (const step of due) {
                     fired.set(step.stepIndex, now);
                     const escalation = {
@@ -292,8 +295,7 @@ module.exports = function(RED) {
                         tier: step.tier,
                         repeat: step.repeat
                     };
-                    const targets = alarmCore.resolveTargets(roster, record.lastEvent, step.tier);
-                    const resolvedPrefs = alarmCore.resolvePrefs(prefs, record.lastEvent);
+                    const targets = alarmCore.resolveTargets(roster, record.lastEvent, step.tier, resolvedPrefs);
                     const plan = alarmCore.buildNotificationPlan(
                         record.lastEvent, record, targets, escalation, resolvedPrefs, now
                     );

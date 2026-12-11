@@ -10,7 +10,8 @@
   ],
   "files": [
     "nodes/*.js",
-    "nodes/*.html"
+    "nodes/*.html",
+    "resources/*.js"
   ],
   "scripts": {
     "lint": "eslint nodes/ test/",
@@ -94,7 +95,8 @@
       "network-point-write": "nodes/network-point-write.js",
       "network-service": "nodes/network-service.js",
       "network-service-bridge": "nodes/network-service-bridge.js",
-      "network-service-registry": "nodes/network-service-registry.js"
+      "network-service-registry": "nodes/network-service-registry.js",
+      "ui-bb-alarm-center": "nodes/ui-bb-alarm-center.js"
     }
   },
   "author": "buildingblocks",
@@ -112,5 +114,14 @@
     "eslint": "^8.57.1",
     "mocha": "^11.7.5",
     "node-red-node-test-helper": "^0.3.6"
+  },
+  "node-red-dashboard-2": {
+    "version": "1.0.0",
+    "widgets": {
+      "ui-bb-alarm-center": {
+        "output": "ui-bb-alarm-center.umd.js",
+        "component": "ui-bb-alarm-center"
+      }
+    }
   }
 }

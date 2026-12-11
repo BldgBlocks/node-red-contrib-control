@@ -56,13 +56,18 @@ describe("alarm-core", function() {
             assert.strictEqual(record.clearedAt, 5000);
         });
 
-        it("re-attaches persisted acks on a fresh trigger (restart survival)", function() {
+        it("fresh trigger never re-attaches a stale persisted ack", function() {
             const records = new Map();
             const persisted = new Map([["Alarms_Test:n1", { acknowledged: true, ackBy: "franklin", ackAt: 500 }]]);
             const res = core.applyEvent(records, event(), 1000, persisted);
             assert.strictEqual(res.transition, "triggered");
-            assert.strictEqual(res.record.acknowledged, true);
-            assert.strictEqual(res.record.ackBy, "franklin");
+            assert.strictEqual(res.record.acknowledged, false);
+            assert.strictEqual(res.record.ackBy, null);
+            // A second fresh episode after a clear also starts unacked.
+            core.applyEvent(records, event({ state: false }), 2000);
+            const res2 = core.applyEvent(records, event(), 3000, persisted);
+            assert.strictEqual(res2.transition, "triggered");
+            assert.strictEqual(res2.record.acknowledged, false);
         });
 
         it("acks unknown keys and already-cleared alarms are no-ops", function() {
@@ -180,23 +185,195 @@ describe("alarm-core", function() {
             assert.strictEqual(core.normalizeQuietHours({ start: "bogus" }), null);
         });
 
-        it("normalizes prefs and resolves topic with wildcard fallback", function() {
+        it("normalizes prefs (rule lists, legacy single rules) and resolves most-specific match", function() {
             const prefs = core.normalizePrefs({
-                Alarms_HVAC: { channels: ["email"], minPriority: "high" },
-                "*": { channels: ["push"], minPriority: "low" },
+                Alarms_HVAC: [
+                    { name: "quiet hours", minPriority: "low" },
+                    { name: "critical", minPriority: "urgent", escalateTier: 2, bypassQuietHours: true }
+                ],
+                // Legacy single-rule shape is wrapped into a list.
+                Alarms_Vent: { minPriority: "high" },
+                "*": { minPriority: "low" },
                 bad: "not-an-object"
             });
-            assert.deepStrictEqual(prefs.Alarms_HVAC, { channels: ["email"], minPriority: "high" });
+            assert.strictEqual(prefs.Alarms_HVAC.length, 2);
+            assert.deepStrictEqual(prefs.Alarms_HVAC[1], {
+                name: "critical", match: "", minPriority: "urgent", escalateTier: 2,
+                bypassQuietHours: true, ladder: null
+            });
+            assert.deepStrictEqual(prefs.Alarms_Vent, [
+                { name: "rule 1", match: "", minPriority: "high", escalateTier: null, bypassQuietHours: false, ladder: null }
+            ]);
             assert.strictEqual(prefs.bad, undefined);
 
-            assert.deepStrictEqual(
-                core.resolvePrefs(prefs, { topic: "Alarms_HVAC" }),
-                { channels: ["email"], minPriority: "high" }
+            // Low alarm matches the lowest-floor rule; urgent matches the
+            // highest-floor rule it meets.
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "low" }).name,
+                "quiet hours"
             );
-            assert.deepStrictEqual(
-                core.resolvePrefs(prefs, { topic: "Other" }),
-                { channels: ["push"], minPriority: "low" }
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "urgent" }).name,
+                "critical"
             );
+            // Normal priority meets the low floor but not the urgent one.
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "normal" }).name,
+                "quiet hours"
+            );
+            // Wildcard fallback for topics without rules.
+            assert.deepStrictEqual(
+                core.resolvePrefs(prefs, { topic: "Other", priority: "low" }),
+                { name: "rule 1", match: "", minPriority: "low", escalateTier: null, bypassQuietHours: false, ladder: null }
+            );
+        });
+
+        it("matches rules by keyword in the alarm title", function() {
+            const prefs = core.normalizePrefs({
+                Alarms_HVAC: [
+                    { name: "supply air", match: "supply air", minPriority: "low", escalateTier: 2 },
+                    { name: "filter", match: "filter", minPriority: "low" },
+                    { name: "any hvac", minPriority: "low" }
+                ]
+            });
+            // Title contains "supply air" → the supply-air rule wins (has
+            // escalateTier; the generic "any hvac" also matches but ties keep
+            // first-declared, and supply-air is declared first).
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "high", title: "Supply Air Temp High" }).name,
+                "supply air"
+            );
+            // Title contains "filter" → the filter rule (no escalateTier).
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "low", title: "Filter Replacement Due" }).name,
+                "filter"
+            );
+            // Title matches no keyword → falls to the generic rule.
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "normal", title: "Return Air Sensor" }).name,
+                "any hvac"
+            );
+            // Keyword matching is case-insensitive.
+            assert.strictEqual(
+                core.resolvePrefs(prefs, { topic: "Alarms_HVAC", priority: "high", title: "SUPPLY AIR HIGH" }).name,
+                "supply air"
+            );
+            // A keyword rule does NOT match an alarm whose title lacks it,
+            // even at a higher priority floor.
+            const kwOnly = core.normalizePrefs({
+                T: [{ name: "urgent-only", match: "critical", minPriority: "urgent" }]
+            });
+            assert.strictEqual(
+                core.resolvePrefs(kwOnly, { topic: "T", priority: "urgent", title: "Something Else" }).name,
+                "default"
+            );
+        });
+
+        it("normalizes rule overrides (escalateTier, bypassQuietHours, ladder)", function() {
+            // Full-power rule.
+            const rule = core.normalizeRule({
+                name: "escalate fast",
+                minPriority: "high",
+                escalateTier: 3,
+                bypassQuietHours: true,
+                ladder: [
+                    { tier: 1, afterMs: 0, repeatMs: 600000 },
+                    { tier: 3, afterMs: 900000, repeatMs: 900000 }
+                ]
+            }, 0);
+            assert.deepStrictEqual(rule, {
+                name: "escalate fast", match: "", minPriority: "high", escalateTier: 3,
+                bypassQuietHours: true,
+                ladder: [
+                    { tier: 1, afterMs: 0, repeatMs: 600000 },
+                    { tier: 3, afterMs: 900000, repeatMs: 900000 }
+                ]
+            });
+
+            // Floor-only rule gets safe defaults for the rest.
+            const bare = core.normalizeRule({ minPriority: "urgent" }, 1);
+            assert.deepStrictEqual(bare, {
+                name: "rule 2", match: "", minPriority: "urgent", escalateTier: null,
+                bypassQuietHours: false, ladder: null
+            });
+
+            // Invalid values fall back: bad tier → null, bad priority → low,
+            // non-boolean bypass → false, empty/invalid ladder → null.
+            const bad = core.normalizeRule({
+                minPriority: "bogus", escalateTier: 9, bypassQuietHours: "yes",
+                ladder: []
+            }, 0);
+            assert.deepStrictEqual(bad, {
+                name: "rule 1", match: "", minPriority: "low", escalateTier: null,
+                bypassQuietHours: false, ladder: null
+            });
+
+            // Keyword is trimmed; non-string match falls back to "".
+            assert.strictEqual(core.normalizeRule({ match: "  supply air  " }, 0).match, "supply air");
+            assert.strictEqual(core.normalizeRule({ match: 42 }, 0).match, "");
+
+            // Ladder steps with invalid tiers are dropped; negatives clamp to 0.
+            const ladder = core.normalizeLadder([
+                { tier: 2, afterMs: -5, repeatMs: -5 },
+                { tier: 99, afterMs: 0, repeatMs: 0 },
+                null
+            ]);
+            assert.deepStrictEqual(ladder, [{ tier: 2, afterMs: 0, repeatMs: 0 }]);
+        });
+
+        it("resolveTargets honors bypassQuietHours from the resolved rule", function() {
+            const roster = core.normalizeRoster([
+                { id: "a", tier: 1, targets: ["t1://a"] },
+                { id: "c", tier: 1, targets: ["t1://c"], quietHours: { start: "00:00", end: "23:59", exceptPriorities: [] } }
+            ]);
+            const event = { priority: "normal" };
+            // Without bypass: c is quiet (window covers everything) → skipped.
+            assert.deepStrictEqual(core.resolveTargets(roster, event, 1), ["t1://a"]);
+            // With bypassQuietHours: c is included.
+            assert.deepStrictEqual(
+                core.resolveTargets(roster, event, 1, { bypassQuietHours: true }).sort(),
+                ["t1://a", "t1://c"]
+            );
+        });
+
+        it("resolveInitialTargets adds escalateTier on top of tier 1", function() {
+            const roster = core.normalizeRoster([
+                { id: "a", tier: 1, targets: ["t1://a"] },
+                { id: "b", tier: 2, targets: ["t2://b"] },
+                { id: "c", tier: 3, targets: ["t3://c"] }
+            ]);
+            const event = { priority: "normal" };
+            // No escalateTier → tier 1 only.
+            assert.deepStrictEqual(core.resolveInitialTargets(roster, event, null), ["t1://a"]);
+            assert.deepStrictEqual(core.resolveInitialTargets(roster, event, { escalateTier: null }), ["t1://a"]);
+            // escalateTier 1 → still tier 1 only (no duplicate).
+            assert.deepStrictEqual(core.resolveInitialTargets(roster, event, { escalateTier: 1 }), ["t1://a"]);
+            // escalateTier 2 → tier 1 AND tier 2 (tier 1 not skipped).
+            assert.deepStrictEqual(
+                core.resolveInitialTargets(roster, event, { escalateTier: 2 }).sort(),
+                ["t1://a", "t2://b"]
+            );
+            // escalateTier 3 → tier 1 AND tier 3.
+            assert.deepStrictEqual(
+                core.resolveInitialTargets(roster, event, { escalateTier: 3 }).sort(),
+                ["t1://a", "t3://c"]
+            );
+        });
+
+        it("dueEscalationSteps uses a rule's custom ladder when present", function() {
+            const records = new Map();
+            core.applyEvent(records, event({ priority: "low" }), 0);
+            const record = records.get("Alarms_Test:n1");
+            const fired = new Map();
+            // Default policy: low → no steps. Custom ladder overrides that.
+            const rule = { ladder: [{ tier: 2, afterMs: 10 * 60 * 1000, repeatMs: 0 }] };
+            assert.deepStrictEqual(core.dueEscalationSteps(record, 0, core.DEFAULT_ESCALATION, fired), []);
+            assert.deepStrictEqual(
+                core.dueEscalationSteps(record, 10 * 60 * 1000, core.DEFAULT_ESCALATION, fired, rule),
+                [{ tier: 2, stepIndex: 0, repeat: false }]
+            );
+            // No rule → default policy still applies (low → nothing).
+            assert.deepStrictEqual(core.dueEscalationSteps(record, 99 * 60 * 1000, core.DEFAULT_ESCALATION, fired), []);
         });
     });
 
@@ -250,7 +427,7 @@ describe("alarm-core", function() {
             core.applyEvent(records, event(), 1000);
             const record = records.get("Alarms_Test:n1");
             const targets = ["json://a@host"];
-            const prefs = { channels: [], minPriority: "low" };
+            const prefs = { minPriority: "low" };
 
             const plan = core.buildNotificationPlan(event(), record, targets, null, prefs, 1000);
             assert.strictEqual(plan.alarmKey, "Alarms_Test:n1");
@@ -271,7 +448,7 @@ describe("alarm-core", function() {
 
             // Priority below floor → no plan.
             core.unsilence(records, "Alarms_Test:n1");
-            const highFloor = { channels: [], minPriority: "urgent" };
+            const highFloor = { minPriority: "urgent" };
             assert.strictEqual(core.buildNotificationPlan(event({ priority: "normal" }), record, targets, null, highFloor, 2000), null);
 
             // No targets → no plan.
