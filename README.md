@@ -40,7 +40,7 @@ A complete alarm system for buildings, built from four cooperating nodes plus a 
 - **alarm-center** (Dashboard 2.0 widget) — the operator's view: acknowledge and silence alarms, tune notification rules, and manage the people roster from the dashboard.
 
 ### The widget
-![Alarm Control Center — alarms, notification rules, and roster panels](docs/images/alarm-center.gif)
+![Alarm Control Center — alarms, notification rules, and roster panels](docs/images/alarm-center-v2.gif)
 
 The three panels, scrolling:
 
