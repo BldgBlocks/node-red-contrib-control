@@ -53,7 +53,11 @@
             outputProperty: { value: "payload", required: true },
             debounceMs: {
                 value: 500,
+                // Accept undefined (flows saved before this property existed —
+                // the runtime falls back to the default via utils.int, and
+                // oneditprepare backfills the field) but still reject typos.
                 validate: function(v) {
+                    if (v === undefined || v === null || v === "") return true;
                     const n = parseInt(v, 10);
                     return !isNaN(n) && n >= 0;
                 }
