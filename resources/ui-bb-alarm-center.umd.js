@@ -134,6 +134,9 @@
       '.bac-mock-title { font-size:12.5px; font-weight:700; display:flex; align-items:center; gap:8px; }',
       '.bac-mock-meta { font-size:11px; color:var(--bac-muted); margin-top:2px; }',
       '.bac-mock-actions { display:flex; gap:6px; }',
+      // Match the real alarm rows' fixed-width buttons so placeholder rows and
+      // live rows keep their action buttons aligned.
+      '.bac-mock-actions .bac-btn { width:112px; justify-content:center; }',
       '.bac-empty-title { font-size:13.5px; font-weight:700; color:var(--bac-text); align-self:center; }',
       '.bac-empty-text { font-size:11.5px; color:var(--bac-muted); line-height:1.6; max-width:380px; align-self:center; }',
       // ---- alarm rows (kept from the version the user liked) ----
@@ -148,6 +151,10 @@
       '.bac-tag.ok { color:var(--bac-ok); background:rgba(62,207,142,0.14); }',
       '.bac-tag.warn { color:var(--bac-warn); background:rgba(242,165,74,0.14); }',
       '.bac-alarm-actions { display:flex; gap:6px; white-space:nowrap; }',
+      // Fixed-width action buttons so rows with different action sets (e.g.
+      // "Silence 30m" vs "Silence 1h" vs "Unsilence") keep the Acknowledge
+      // button from shifting horizontally as the alarm list changes.
+      '.bac-alarm-actions .bac-btn { width:112px; justify-content:center; }',
       // ---- buttons (scheduler language) ----
       '.bac-btn { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--bac-border); border-radius:8px; background:var(--bac-bg-2); color:var(--bac-text); font-size:12px; font-weight:600; padding:5px 11px; cursor:pointer; transition:background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 80ms ease; }',
       '.bac-btn:hover { border-color:var(--bac-accent); background:var(--bac-accent-soft); box-shadow:0 0 10px var(--bac-glow); }',
