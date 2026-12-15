@@ -62,7 +62,7 @@ This library follows a **hybrid** error-handling approach, chosen to keep the ed
 
 ## Editor & Help Text
 
-- Every node type needs a help section following the structure in `examples/NODE_RED_STYLE_GUIDE.md` (Introduction, Inputs, Outputs, Details, References).
+- Every node type needs a help section following the structure in `STYLE_GUIDE.md` (Introduction, Inputs, Outputs, Details, References).
 - In `oneditprepare`, always apply fallbacks for missing/invalid saved values (e.g., `if (node.debounceMs === undefined || isNaN(parseInt(node.debounceMs, 10))) { $("#node-input-debounceMs").val(500); }`) so nodes edited from older flows still behave.
 - Keep help text honest: document debounce behavior, reset semantics, and status meanings.
 
