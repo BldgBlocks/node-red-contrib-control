@@ -25,7 +25,7 @@
                 className: { value: '' }
             },
             inputs: 1,
-            outputs: 0,
+            outputs: 1,
             icon: 'font-awesome/fa-bell',
             paletteLabel: 'alarm-center',
             label: function () { return this.name || this.label || 'alarm-center'; },
@@ -131,9 +131,22 @@ Commands share the alarm-service vocabulary:
 GUI actions from the dashboard flow through the same handlers
 (`msg.action === "save"` via `beforeSend`).
 
+### Output
+The widget mirrors its view of the world on the output port — emitted on
+every state change (alarm trigger/clear, GUI command, 15s refresh). The
+output port works with or without a dashboard group configured:
+- `msg.payload` — array of alarm records (same shape as the GUI's `alarms` store key: `alarmKey`, `topic`, `priority`, `title`, `message`, `value`, `units`, `state`, `acknowledged`, `ackBy`, `ackAt`, `silencedUntil`, `triggeredAt`, `clearedAt`). This is a **snapshot of the full list** (including recently-cleared alarms still inside the display window) — not a single transition. Diff against your previous snapshot if you need transitions.
+- `msg.activeCount` — number of active (uncleared) alarms
+- `msg.unackedCount` — number of active alarms not yet acknowledged
+- `msg.alarmKey` — set when the emitting event concerned a single alarm: trigger/clear transitions and the ack/silence/unsilence commands. Absent on 15s refreshes, roster/prefs/escalation saves, and duplicate (no-transition) events.
+- `msg.timestamp` — ISO timestamp of the emission
+
 ### How It Works
 The widget listens to `bldgblocks:alarms:state-change` directly, keeping
 its own live view — it works even when no alarm-service is wired into a
 flow. State is published to the dashboard store via `base.stores.state.set()`
-so every open dashboard refreshes live.
+so every open dashboard refreshes live. GUI acks and silences are mirrored
+into the alarm registry (the shared master), so alarm-service nodes honor
+them: services adopt registry acks/silences on their escalation sweep, and
+fresh triggers clear both so a new episode starts unacked and unsilenced.
 </script>

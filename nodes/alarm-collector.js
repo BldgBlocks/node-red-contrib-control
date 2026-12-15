@@ -196,7 +196,9 @@ module.exports = function(RED) {
             // Update status display
             let statusText;
             if (node.inputMode === "boolean") {
-                statusText = `${inputValue ? "true" : "false"}`;
+                // Mirror the strict comparison used for the alarm condition
+                // (inputValue === alarmWhenTrue), not raw truthiness.
+                statusText = `${inputValue === node.alarmWhenTrue ? "true" : "false"}`;
             } else {
                 statusText = `${numericValue.toFixed(2)} ${node.units}`;
             }
@@ -342,10 +344,13 @@ module.exports = function(RED) {
                     }
                 }
 
-                // Resolve on/off messages dynamically if configured as msg properties
+                // Resolve on/off messages dynamically if configured as msg
+                // properties. Fallbacks read node.* (the live values, which
+                // may have been updated by a previous dynamic resolution)
+                // rather than config.* (the static deploy-time values).
                 if (node.onMessageType === "msg") {
                     try {
-                        const resolvedOn = await utils.evaluateNodeProperty(config.onMessage || config.message, "msg", node, msg);
+                        const resolvedOn = await utils.evaluateNodeProperty(node.onMessage || node.offMessage, "msg", node, msg);
                         if (resolvedOn !== undefined && resolvedOn !== null) {
                             node.onMessage = String(resolvedOn);
                         }
@@ -356,7 +361,7 @@ module.exports = function(RED) {
 
                 if (node.highMessageType === "msg") {
                     try {
-                        const resolvedHigh = await utils.evaluateNodeProperty(config.highMessage || config.onMessage || config.message, "msg", node, msg);
+                        const resolvedHigh = await utils.evaluateNodeProperty(node.highMessage || node.onMessage || node.offMessage, "msg", node, msg);
                         if (resolvedHigh !== undefined && resolvedHigh !== null) {
                             node.highMessage = String(resolvedHigh);
                         }
@@ -367,7 +372,7 @@ module.exports = function(RED) {
 
                 if (node.lowMessageType === "msg") {
                     try {
-                        const resolvedLow = await utils.evaluateNodeProperty(config.lowMessage || config.onMessage || config.message, "msg", node, msg);
+                        const resolvedLow = await utils.evaluateNodeProperty(node.lowMessage || node.onMessage || node.offMessage, "msg", node, msg);
                         if (resolvedLow !== undefined && resolvedLow !== null) {
                             node.lowMessage = String(resolvedLow);
                         }
@@ -378,7 +383,7 @@ module.exports = function(RED) {
 
                 if (node.offMessageType === "msg") {
                     try {
-                        const resolvedOff = await utils.evaluateNodeProperty(config.offMessage, "msg", node, msg);
+                        const resolvedOff = await utils.evaluateNodeProperty(node.offMessage, "msg", node, msg);
                         if (resolvedOff !== undefined && resolvedOff !== null) {
                             node.offMessage = String(resolvedOff);
                         }

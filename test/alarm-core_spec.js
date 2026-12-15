@@ -321,6 +321,24 @@ describe("alarm-core", function() {
             assert.deepStrictEqual(ladder, [{ tier: 2, afterMs: 0, repeatMs: 0 }]);
         });
 
+        it("normalizeEscalation sanitizes a persisted policy", function() {
+            // Unknown priority keys are dropped; known keys are normalized.
+            const out = core.normalizeEscalation({
+                urgent: [
+                    { tier: 1, afterMs: 0, repeatMs: 60000 },
+                    { tier: 9, afterMs: 30000 }   // invalid tier → dropped
+                ],
+                bogus: [{ tier: 1, afterMs: 0 }], // unknown priority → dropped
+                low: "not-an-array"               // invalid ladder → dropped
+            });
+            assert.deepStrictEqual(out, {
+                urgent: [{ tier: 1, afterMs: 0, repeatMs: 60000 }]
+            });
+            // Non-object input → empty object.
+            assert.deepStrictEqual(core.normalizeEscalation(null), {});
+            assert.deepStrictEqual(core.normalizeEscalation("x"), {});
+        });
+
         it("resolveTargets honors bypassQuietHours from the resolved rule", function() {
             const roster = core.normalizeRoster([
                 { id: "a", tier: 1, targets: ["t1://a"] },
@@ -475,6 +493,31 @@ describe("alarm-core", function() {
             assert.deepStrictEqual(
                 core.resolveTargets(roster, { priority: "normal" }, 2),
                 ["t2://b"]
+            );
+        });
+
+        it("resolveTargets evaluates quiet hours against the explicit now", function() {
+            // 22:00–06:00 quiet window; "c" is quiet inside it.
+            const roster = core.normalizeRoster([
+                { id: "a", tier: 1, targets: ["t1://a"] },
+                { id: "c", tier: 1, targets: ["t1://c"], quietHours: { start: "22:00", end: "06:00", exceptPriorities: [] } }
+            ]);
+            // 23:00 local → inside quiet hours → c skipped.
+            const night = new Date(2026, 0, 1, 23, 0, 0);
+            assert.deepStrictEqual(
+                core.resolveTargets(roster, { priority: "normal" }, 1, null, night.getTime()),
+                ["t1://a"]
+            );
+            // 12:00 local → outside → c included.
+            const day = new Date(2026, 0, 1, 12, 0, 0);
+            assert.deepStrictEqual(
+                core.resolveTargets(roster, { priority: "normal" }, 1, null, day.getTime()).sort(),
+                ["t1://a", "t1://c"]
+            );
+            // resolveInitialTargets threads now through as well.
+            assert.deepStrictEqual(
+                core.resolveInitialTargets(roster, { priority: "normal" }, null, night.getTime()),
+                ["t1://a"]
             );
         });
     });

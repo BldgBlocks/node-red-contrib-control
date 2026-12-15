@@ -114,6 +114,24 @@ module.exports = function(RED) {
             return m ? m.getPersistedAcks() : new Map();
         }
 
+        /**
+         * Sync one local record with the registry's shared silence state.
+         * The registry is authoritative for silences (the widget sets them
+         * from the GUI); local expireSilences keeps our copy tidy, then we
+         * adopt whatever the registry says for this key.
+         */
+        function syncSilenceFromMaster(key, record) {
+            const m = master();
+            if (!m || typeof m.getSilences !== "function") {
+                return;
+            }
+            m.expireSilences();
+            const until = m.getSilences().get(key);
+            record.silencedUntil = (typeof until === "number" && until > utils.clock.now())
+                ? until
+                : null;
+        }
+
         // ====================================================================
         // Handle alarm events from collectors
         // ====================================================================
@@ -134,11 +152,16 @@ module.exports = function(RED) {
             );
 
             if (transition === "triggered") {
-                // Clear any stale ack for this key in the master (fresh episode).
+                // Clear any stale ack AND silence for this key in the
+                // master (fresh episode starts unacked and unsilenced).
                 const m = master();
                 if (m) {
                     m.clearAck(key);
+                    if (typeof m.clearSilences === "function") {
+                        m.clearSilences([key]);
+                    }
                 }
+                record.silencedUntil = null;
                 node.escalationFired.delete(key);
 
                 // Anti-spam gate: transitions are the primary send trigger.
@@ -162,7 +185,11 @@ module.exports = function(RED) {
                 const m = master();
                 if (m) {
                     m.clearAck(key);
+                    if (typeof m.clearSilences === "function") {
+                        m.clearSilences([key]);
+                    }
                 }
+                record.silencedUntil = null;
                 node.escalationFired.delete(key);
                 updateStatus();
                 sendEnriched(record, "cleared", eventData);
@@ -184,7 +211,7 @@ module.exports = function(RED) {
 
             // Rule override: tier 1 as usual, plus the rule's escalateTier
             // ("escalate to tier N immediately") when set.
-            let targets = alarmCore.resolveInitialTargets(roster, eventData, resolvedPrefs);
+            let targets = alarmCore.resolveInitialTargets(roster, eventData, resolvedPrefs, now);
             if (targets.length === 0 && node.deliveryMode === "apprise") {
                 // Fallback: notify the node's own apprise target(s) when no
                 // roster member claims tier 1. Comma-separated supported.
@@ -275,9 +302,22 @@ module.exports = function(RED) {
             alarmCore.pruneRecords(node.activeAlarms, now);
 
             // Escalation: fire due ladder steps for unacked active alarms.
-            const roster = master() ? master().getRoster() : [];
-            const prefs = master() ? master().getPrefs() : {};
+            const m = master();
+            const roster = m ? m.getRoster() : [];
+            const prefs = m ? m.getPrefs() : {};
             for (const [key, record] of node.activeAlarms) {
+                // Adopt the registry's shared silence state (the widget may
+                // have silenced this alarm from the GUI since we last saw it).
+                syncSilenceFromMaster(key, record);
+                // Adopt the registry's persisted acks too — the widget's GUI
+                // acks land there via recordAck, and a fresh trigger clears
+                // them, so they can only belong to the current episode.
+                const persisted = m ? m.getPersistedAcks().get(key) : null;
+                if (persisted && persisted.acknowledged && !record.acknowledged) {
+                    record.acknowledged = true;
+                    record.ackBy = persisted.ackBy || "unknown";
+                    record.ackAt = persisted.ackAt;
+                }
                 if (record.state !== true || record.acknowledged) {
                     continue;
                 }
@@ -295,7 +335,7 @@ module.exports = function(RED) {
                         tier: step.tier,
                         repeat: step.repeat
                     };
-                    const targets = alarmCore.resolveTargets(roster, record.lastEvent, step.tier, resolvedPrefs);
+                    const targets = alarmCore.resolveTargets(roster, record.lastEvent, step.tier, resolvedPrefs, now);
                     const plan = alarmCore.buildNotificationPlan(
                         record.lastEvent, record, targets, escalation, resolvedPrefs, now
                     );
@@ -363,7 +403,9 @@ module.exports = function(RED) {
         // ====================================================================
         function deliverPlan(plan) {
             if (node.deliveryMode === "direct") {
-                node.send([{ notify: plan }, null]);
+                // Direct plans go to output 2 (the notifications port),
+                // never output 1 (the alarm relay port).
+                node.send([null, { notify: plan }]);
                 return;
             }
             // One CLI invocation per target URL.
@@ -519,6 +561,12 @@ module.exports = function(RED) {
                     if (msg.payload === true) {
                         node.activeAlarms.clear();
                         node.escalationFired.clear();
+                        // Also drop the master's persisted acks so a
+                        // re-triggered key never resurfaces a stale ack.
+                        const m = master();
+                        if (m && typeof m.clearAllAcks === "function") {
+                            m.clearAllAcks();
+                        }
                         utils.setStatusOK(node, "listening (cleared)");
                         return true;
                     }
@@ -555,9 +603,17 @@ module.exports = function(RED) {
                         utils.setStatusError(node, "silence: missing alarmKey");
                         return true;
                     }
-                    const until = alarmCore.silence(node.activeAlarms, key, minutes, now);
-                    if (until === null && !node.activeAlarms.has(key)) {
+                    if (!node.activeAlarms.has(key)) {
                         utils.setStatusWarn(node, `silence: unknown alarm ${key}`);
+                        return true;
+                    }
+                    // Write to BOTH the local records and the registry's
+                    // shared silence state so the widget's GUI reflects it
+                    // and other services honor it.
+                    alarmCore.silence(node.activeAlarms, key, minutes, now);
+                    const sm = master();
+                    if (sm && typeof sm.setSilence === "function") {
+                        sm.setSilence(key, minutes);
                     }
                     return true;
                 }
@@ -570,6 +626,10 @@ module.exports = function(RED) {
                     }
                     if (!alarmCore.unsilence(node.activeAlarms, key)) {
                         utils.setStatusWarn(node, `unsilence: no active silence for ${key}`);
+                    }
+                    const sm = master();
+                    if (sm && typeof sm.clearSilence === "function") {
+                        sm.clearSilence(key);
                     }
                     return true;
                 }
@@ -595,6 +655,18 @@ module.exports = function(RED) {
                     const prefs = msg.prefs || msg.payload;
                     m.setPrefs(prefs || {});
                     utils.setStatusOK(node, `prefs: ${Object.keys(m.getPrefs()).length} topic(s)`);
+                    return true;
+                }
+
+                case "escalation": {
+                    const m = master();
+                    if (!m) {
+                        utils.setStatusError(node, "escalation: no alarm-config master referenced");
+                        return true;
+                    }
+                    const policy = msg.escalation || msg.payload;
+                    m.setEscalation(policy || {});
+                    utils.setStatusOK(node, "escalation: policy updated");
                     return true;
                 }
 

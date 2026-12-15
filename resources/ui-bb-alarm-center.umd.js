@@ -888,6 +888,10 @@
             context: 'prefs',
             payload: cloneJson(this.editPrefs)
           });
+          this.emitAction('save', {
+            context: 'escalation',
+            escalation: cloneJson(this.editEscalation)
+          });
           this.dirty = false;
           this.updateFooter();
         },

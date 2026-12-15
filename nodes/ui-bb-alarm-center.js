@@ -23,6 +23,30 @@
 // wiring. Commands (ack/silence/roster/prefs/escalation) are routed to
 // the master; after each command the state is re-published to the store
 // so every open dashboard refreshes.
+//
+// Output (single port): the widget's view of the world, emitted on every
+// state change (alarm trigger/clear, GUI command, 15s refresh):
+//   msg.payload        — array of alarm records (same shape as the GUI's
+//                        "alarms" store key: alarmKey, topic, priority,
+//                        title, message, value, units, state,
+//                        acknowledged, ackBy, ackAt, silencedUntil,
+//                        triggeredAt, clearedAt). This is a SNAPSHOT of
+//                        the full list (including recently-cleared alarms
+//                        still inside the display window) — NOT a single
+//                        transition. Consumers should diff against their
+//                        previous snapshot if they need transitions.
+//   msg.activeCount    — number of active (uncleared) alarms
+//   msg.unackedCount   — number of active alarms not yet acknowledged
+//   msg.alarmKey       — set when the emitting event concerned a single
+//                        alarm: trigger/clear transitions and the
+//                        ack/silence/unsilence commands. Absent on 15s
+//                        refreshes, roster/prefs/escalation saves, and
+//                        duplicate (no-transition) events.
+//   msg.timestamp      — ISO timestamp of the emission
+// The output port works with or without a dashboard group configured
+// (the store publish is skipped without one; the emission is not).
+// Wire the output to flows that react to alarms (logging, HVAC lockouts,
+// annunciators) without needing a separate alarm-service.
 // =========================================================================
 
 module.exports = function(RED) {
@@ -124,13 +148,19 @@ module.exports = function(RED) {
             );
         }
 
-        function publishState() {
+        function publishState(prebuiltAlarms, extra) {
+            const m = master();
+            const alarms = prebuiltAlarms || buildAlarmList();
+            // The output port mirrors the alarm view even when no dashboard
+            // group is configured (publishState below is store-only).
+            if (!suppressEmit) {
+                emitOutput(alarms, extra);
+            }
             if (!base || !base.stores || !base.stores.state ||
                     typeof base.stores.state.set !== "function") {
                 return;
             }
-            const m = master();
-            base.stores.state.set(base, node, null, "alarms", buildAlarmList());
+            base.stores.state.set(base, node, null, "alarms", alarms);
             base.stores.state.set(base, node, null, "roster", m ? m.getRoster() : []);
             base.stores.state.set(base, node, null, "prefs", m ? m.getPrefs() : {});
             base.stores.state.set(base, node, null, "escalation", m ? m.getEscalation() : alarmCore.DEFAULT_ESCALATION);
@@ -151,6 +181,30 @@ module.exports = function(RED) {
             base.stores.state.set(base, node, null, "topics", topics);
         }
 
+        // Set by handleCommand() so a command produces exactly ONE output
+        // message (with command context) instead of one per publishState.
+        let suppressEmit = false;
+
+        /**
+         * Emit the current alarm view on the output port.
+         * @param {Array}  alarms    alarm records (buildAlarmList shape)
+         * @param {Object} [extra]   extra msg fields (e.g. { alarmKey })
+         */
+        function emitOutput(alarms, extra) {
+            const active = alarms.filter(a => a.state === true);
+            const unacked = active.filter(a => !a.acknowledged);
+            const msg = {
+                payload: alarms,
+                activeCount: active.length,
+                unackedCount: unacked.length,
+                timestamp: new Date(utils.clock.now()).toISOString()
+            };
+            if (extra) {
+                Object.assign(msg, extra);
+            }
+            node.send([msg]);
+        }
+
         // ------------------------------------------------------------------
         // Live alarm tracking (event bus) — the widget keeps its own view
         // so it works even when no alarm-service is wired in the flow.
@@ -162,9 +216,15 @@ module.exports = function(RED) {
                 return;
             }
             const now = utils.clock.now();
-            const { record } = alarmCore.applyEvent(node.liveAlarms, eventData, now, null);
+            const { record, transition } = alarmCore.applyEvent(node.liveAlarms, eventData, now, null);
             if (record) {
-                publishState();
+                // Trigger/clear emissions carry the event's alarm key so
+                // wired flows can correlate the snapshot with the event
+                // (matches the documented output contract).
+                const extra = (transition === "triggered" || transition === "cleared")
+                    ? { alarmKey: record.key }
+                    : null;
+                publishState(null, extra);
             }
         };
 
@@ -176,6 +236,9 @@ module.exports = function(RED) {
             const m = master();
             const now = utils.clock.now();
             const context = msg.context;
+            // Commands that concern a single alarm carry its key through to
+            // the output message so wired flows know what happened.
+            let extra = null;
 
             switch (context) {
                 case "ack": {
@@ -187,7 +250,11 @@ module.exports = function(RED) {
                     alarmCore.acknowledge(node.liveAlarms, key, node.user, now);
                     if (m) {
                         m.recordAck(key, node.user);
+                        // A GUI ack also stops service escalation for the
+                        // episode: mirror the ack into the registry's
+                        // persisted acks (services adopt them on sweep).
                     }
+                    extra = { alarmKey: key };
                     break;
                 }
 
@@ -199,6 +266,12 @@ module.exports = function(RED) {
                         return;
                     }
                     alarmCore.silence(node.liveAlarms, key, minutes, now);
+                    // Mirror into the registry's shared silence state so
+                    // alarm-service nodes honor GUI silences.
+                    if (m && typeof m.setSilence === "function") {
+                        m.setSilence(key, minutes);
+                    }
+                    extra = { alarmKey: key };
                     break;
                 }
 
@@ -209,6 +282,10 @@ module.exports = function(RED) {
                         return;
                     }
                     alarmCore.unsilence(node.liveAlarms, key);
+                    if (m && typeof m.clearSilence === "function") {
+                        m.clearSilence(key);
+                    }
+                    extra = { alarmKey: key };
                     break;
                 }
 
@@ -247,12 +324,23 @@ module.exports = function(RED) {
                     return;
             }
 
-            publishState();
-            updateStatus();
+            // One emission per command, carrying the command context
+            // (e.g. alarmKey) when the command concerned a single alarm.
+            // Build the alarm list once and reuse it for the store publish,
+            // the output emission, and the status refresh.
+            const alarms = buildAlarmList();
+            suppressEmit = true;
+            try {
+                publishState(alarms);
+            } finally {
+                suppressEmit = false;
+            }
+            emitOutput(alarms, extra);
+            updateStatus(alarms);
         }
 
-        function updateStatus() {
-            const active = buildAlarmList().filter(a => a.state === true);
+        function updateStatus(prebuiltAlarms) {
+            const active = (prebuiltAlarms || buildAlarmList()).filter(a => a.state === true);
             const acked = active.filter(a => a.acknowledged);
             if (active.length === 0) {
                 utils.setStatusOK(node, "no active alarms");

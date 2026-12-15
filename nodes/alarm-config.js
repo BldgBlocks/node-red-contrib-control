@@ -39,9 +39,14 @@ module.exports = function(RED) {
 
         // --- Master state (persisted) ---------------------------------------
         // ackRecords: Map key → { acknowledged, ackBy, ackAt }
-        // (silence/escalation runtime state lives in services; the registry
-        //  persists only what must survive restarts)
+        // silenceRecords: Map key → silencedUntil (ms epoch). Shared with
+        //   services and the widget so a GUI silence actually suppresses
+        //   service delivery. Silences are runtime state: persisted for
+        //   convenience but pruned on restore when already expired.
+        // (escalation policy lives here too; per-service escalation fire
+        //  tracking stays local to each service.)
         node.ackRecords = new Map();
+        node.silenceRecords = new Map();
         node.roster = [];
         node.prefs = {};
         node.escalation = JSON.parse(JSON.stringify(alarmCore.DEFAULT_ESCALATION));
@@ -56,6 +61,7 @@ module.exports = function(RED) {
         function masterState() {
             return {
                 acks: Array.from(node.ackRecords.entries()),
+                silences: Array.from(node.silenceRecords.entries()),
                 roster: node.roster,
                 prefs: node.prefs,
                 escalation: node.escalation,
@@ -115,10 +121,21 @@ module.exports = function(RED) {
             }
 
             node.ackRecords = new Map(Array.isArray(state.acks) ? state.acks : []);
+            // Silences are runtime state: drop any that already expired
+            // while the flow was down.
+            node.silenceRecords = new Map(
+                (Array.isArray(state.silences) ? state.silences : [])
+                    .filter(([, until]) => typeof until === "number" && until > utils.clock.now())
+            );
             node.roster = alarmCore.normalizeRoster(state.roster);
             node.prefs = alarmCore.normalizePrefs(state.prefs);
             if (state.escalation && typeof state.escalation === "object") {
-                node.escalation = state.escalation;
+                // Sanitize persisted escalation (drop unknown priority keys,
+                // clamp ladder steps) rather than trusting the file verbatim.
+                node.escalation = Object.assign(
+                    JSON.parse(JSON.stringify(alarmCore.DEFAULT_ESCALATION)),
+                    alarmCore.normalizeEscalation(state.escalation)
+                );
             }
         }
 
@@ -198,6 +215,89 @@ module.exports = function(RED) {
             node.ackRecords.delete(key);
             persist();
             return true;
+        };
+
+        /** Clear ALL persisted acks (e.g., service clearAll command). */
+        node.clearAllAcks = function() {
+            if (node.ackRecords.size === 0) {
+                return false;
+            }
+            node.ackRecords.clear();
+            persist();
+            return true;
+        };
+
+        // ------------------------------------------------------------------
+        // Shared silence state — the coordination point between the widget
+        // (sets silences from the GUI) and services (honor them during
+        // escalation sweeps and notification delivery).
+        // ------------------------------------------------------------------
+
+        /** Lookup map key → silencedUntil (ms epoch). */
+        node.getSilences = function() {
+            return node.silenceRecords;
+        };
+
+        /**
+         * Set a silence for a key. Returns the silencedUntil timestamp,
+         * or null when minutes <= 0 (which also clears any existing
+         * silence — same semantics as alarmCore.silence).
+         */
+        node.setSilence = function(key, minutes) {
+            const now = utils.clock.now();
+            const mins = Number(minutes);
+            if (!isFinite(mins) || mins <= 0) {
+                node.silenceRecords.delete(key);
+                persist();
+                return null;
+            }
+            const until = now + mins * 60 * 1000;
+            node.silenceRecords.set(key, until);
+            persist();
+            return until;
+        };
+
+        /** Remove the silence for a key. Returns true when changed. */
+        node.clearSilence = function(key) {
+            if (!node.silenceRecords.has(key)) {
+                return false;
+            }
+            node.silenceRecords.delete(key);
+            persist();
+            return true;
+        };
+
+        /**
+         * Drop silences for keys (e.g., alarm cleared or re-triggered —
+         * a fresh episode starts unsilenced). Returns true when changed.
+         */
+        node.clearSilences = function(keys) {
+            let changed = false;
+            for (const key of keys) {
+                if (node.silenceRecords.delete(key)) {
+                    changed = true;
+                }
+            }
+            if (changed) {
+                persist();
+            }
+            return changed;
+        };
+
+        /** Expire silences whose deadline has passed. Returns expired keys. */
+        node.expireSilences = function() {
+            const now = utils.clock.now();
+            const expired = [];
+            for (const [key, until] of node.silenceRecords) {
+                if (until <= now) {
+                    node.silenceRecords.delete(key);
+                    expired.push(key);
+                }
+            }
+            if (expired.length > 0) {
+                persist();
+            }
+            return expired;
         };
 
         /** Replace the roster. Normalizes; invalid entries dropped. */

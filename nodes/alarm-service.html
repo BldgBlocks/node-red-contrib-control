@@ -5,15 +5,16 @@
     </div>
 
     <div class="form-row">
-        <label for="node-input-alarmConfig"><i class="fa fa-database"></i> Alarm Registry ID (master)</label>
-        <input type="text" id="node-input-alarmConfig" placeholder="alarm-config node ID">
+        <label for="node-input-alarmConfig"><i class="fa fa-database"></i> Alarm Registry (master)</label>
+        <input type="text" id="node-input-alarmConfig">
     </div>
-    <div class="form-tips"><i class="fa fa-info-circle"></i> The registry owns acks, roster, and preferences. Required for ack/silence commands and escalation.</div>
+    <div class="form-tips"><i class="fa fa-info-circle"></i> Select the alarm-config node shared with your collectors and dashboard widget. The registry owns acks, silences, roster, and preferences; this service adopts its acks/silences and routes commands to it.</div>
 
     <div class="form-row">
         <label for="node-input-filterTopic"><i class="fa fa-filter"></i> Filter by Topic (optional)</label>
-        <input type="text" id="node-input-filterTopic" placeholder="Leave blank to relay all topics">
+        <input type="text" id="node-input-filterTopic" placeholder="Leave blank to track all topics">
     </div>
+    <div class="form-tips"><i class="fa fa-info-circle"></i> Exact match. Filtering happens BEFORE tracking: filtered-out alarms never enter this service's state, so they are neither relayed nor notified. To log a subset without restricting delivery, leave this blank and put a Switch node on the alarm-events output instead.</div>
 
     <div class="form-row">
         <label for="node-input-filterPriority"><i class="fa fa-exclamation-triangle"></i> Filter by Priority (optional)</label>
@@ -66,7 +67,7 @@
         color: "#800020",
         defaults: {
             name: { value: "" },
-            alarmConfig: { value: "" },
+            alarmConfig: { value: "", type: "alarm-config" },
             filterTopic: { value: "" },
             filterPriority: { value: "" },
             deliveryMode: { value: "apprise" },
@@ -104,9 +105,9 @@ alarm registry (master), and runs the escalation ladder + anti-spam gate.
 
 ### Configuration
 - **Node Name**: Display name for this relay instance
-- **Alarm Registry (master)**: The alarm-config node owning acks, roster, and preferences. Required for ack/silence commands and escalation.
-- **Filter by Topic** (optional): Only relay alarms matching a specific topic (e.g., "Alarms_HVAC")
-- **Filter by Priority** (optional): Only relay alarms with specific priority level
+- **Alarm Registry (master)**: Select the alarm-config node shared with your collectors and dashboard widget. The registry owns acks, silences, roster, and preferences; this service adopts the registry's acks/silences on its escalation sweep (so GUI acks/silences suppress this service's notifications) and routes commands to it.
+- **Filter by Topic** (optional): Exact-match topic filter (e.g., "Alarms_HVAC"). Filtering happens BEFORE tracking — filtered-out alarms never enter this service's state, so they are neither relayed nor notified. To log a subset without restricting delivery, leave this blank and put a Switch node on the alarm-events output instead.
+- **Filter by Priority** (optional): Exact-match priority filter, same before-tracking semantics as the topic filter.
 - **Notification Delivery**: `Apprise CLI` (spawns the apprise executable once per target URL, retry once on failure) or `Direct` (plans emitted on the notifications output for your flow to deliver)
 - **Apprise CLI Path**: Path to the apprise executable (default: `apprise` on PATH — e.g. `/home/you/.venvs/apprise/bin/apprise` for a venv install)
 - **Fallback Targets**: Comma-separated apprise URLs (e.g. `ntfy://ntfy.sh/my-topic`) notified when the roster has no tier-1 member for an alarm, and for coalesced rate-limit summaries
@@ -122,10 +123,13 @@ alarm registry (master), and runs the escalation ladder + anti-spam gate.
 
 ### How It Works
 1. Listens to `bldgblocks:alarms:state-change` event emitted by all collectors
-2. Filters alarms by topic and priority (if configured)
+2. Filters alarms by topic and priority (if configured) — before tracking
 3. Tracks state transitions and enriches `msg.alarm` with master state
-4. Runs an escalation sweep: unacked active alarms advance through the ladder (tier 1 → 2 → 3) with configurable repeats
+4. Runs an escalation sweep: unacked active alarms advance through the ladder (tier 1 → 2 → 3) with configurable repeats. Each sweep adopts the registry's shared acks and silences, so GUI actions from the dashboard widget suppress this service's notifications; fresh triggers clear both so a new episode starts unacked and unsilenced.
 5. Gates all notifications: dedupe, per-topic rate limit with coalescing, storm suppression
+
+### Recommended setup
+One unfiltered service per delivery destination, sharing the same alarm-config registry as the collectors and the dashboard widget. Wire its alarm-events output to logging or other flows as needed — Apprise CLI delivery needs no output wire. Multiple services on the same registry each keep their own delivery/escalation state; overlapping filters can produce duplicate notifications.
 
 ### Status
 - **Green dot**: Service running, no current alarms
@@ -142,6 +146,7 @@ Send via wired input (the future dashboard widget sends the same shapes):
 - `{ context: "unsilence", alarmKey: "..." }` — Remove the silence
 - `{ context: "roster", payload: [{ id, name, tier, targets: [...] }] }` — Replace the roster (stored on the registry)
 - `{ context: "prefs", payload: { "Alarms_HVAC": [ { name, match, minPriority, escalateTier, bypassQuietHours, ladder } ] } }` — Replace notification rules (per topic, ordered list)
+- `{ context: "escalation", escalation: { urgent: [{ tier, afterMs, repeatMs }], ... } }` — Replace the escalation ladder (merged over defaults, stored on the registry)
 
 ### References
 - Pair with [alarm-collector] nodes to monitor conditions

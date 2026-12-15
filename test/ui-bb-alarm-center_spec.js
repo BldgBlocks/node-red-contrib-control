@@ -70,6 +70,19 @@ function createHarness(options) {
             this.ackRecords.set(key, { acknowledged: true, ackBy: user, ackAt: utils.clock.now() });
             return true;
         },
+        silenceRecords: new Map(),
+        getSilences() { return this.silenceRecords; },
+        setSilence(key, minutes) {
+            const mins = Number(minutes);
+            if (!isFinite(mins) || mins <= 0) {
+                this.silenceRecords.delete(key);
+                return null;
+            }
+            const until = utils.clock.now() + mins * 60 * 1000;
+            this.silenceRecords.set(key, until);
+            return until;
+        },
+        clearSilence(key) { return this.silenceRecords.delete(key); },
         setRoster(roster) { this.roster = alarmCore.normalizeRoster(roster); return this.roster; },
         getRoster() { return this.roster; },
         setPrefs(prefs) { this.prefs = alarmCore.normalizePrefs(prefs); return this.prefs; },
@@ -86,6 +99,8 @@ function createHarness(options) {
     if (opts.withMaster !== false) {
         nodes.set("master1", master);
     }
+
+    const sentMsgs = [];
 
     const RED = {
         settings: { userDir: "/tmp" },
@@ -111,6 +126,11 @@ function createHarness(options) {
                 self.emit = emitter.emit.bind(emitter);
                 self.warn = (msg) => warnings.push(msg);
                 self.status = (s) => statuses.push(s);
+                self.send = (msgs) => {
+                    for (const m of (Array.isArray(msgs) ? msgs : [msgs])) {
+                        if (m) sentMsgs.push(m);
+                    }
+                };
             },
             getNode(id) {
                 return nodes.get(id) || null;
@@ -139,6 +159,7 @@ function createHarness(options) {
         warnings,
         statuses,
         storeSets,
+        sentMsgs,
         master,
         registered: () => registered,
         evts: () => evts,
@@ -415,5 +436,117 @@ describe("ui-bb-alarm-center widget node", function() {
         h.emitAlarm(alarmEvent({ topic: "T_after_close" }));
         assert.strictEqual(h.storeSets.length, countBefore);
         h = null; // already closed; afterEach must not double-close
+    });
+
+    describe("output port", function() {
+        it("emits the alarm view on trigger", function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            const msg = h.sentMsgs[h.sentMsgs.length - 1];
+            assert.ok(Array.isArray(msg.payload));
+            assert.strictEqual(msg.payload.length, 1);
+            assert.strictEqual(msg.payload[0].alarmKey, "Alarms_HVAC:n1");
+            assert.strictEqual(msg.activeCount, 1);
+            assert.strictEqual(msg.unackedCount, 1);
+            assert.ok(typeof msg.timestamp === "string" && msg.timestamp.length > 0);
+            // Trigger transitions carry the event's alarm key (documented
+            // output contract).
+            assert.strictEqual(msg.alarmKey, "Alarms_HVAC:n1");
+        });
+
+        it("emits on clear with zero active and carries the alarmKey", function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            h.emitAlarm(alarmEvent({ state: false }));
+            const msg = h.sentMsgs[h.sentMsgs.length - 1];
+            assert.strictEqual(msg.activeCount, 0);
+            assert.strictEqual(msg.unackedCount, 0);
+            assert.strictEqual(msg.alarmKey, "Alarms_HVAC:n1");
+        });
+
+        it("does not carry alarmKey on duplicate (no-transition) events", function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            h.sentMsgs.length = 0;
+            // Same active event again: no transition → no alarmKey.
+            h.emitAlarm(alarmEvent({ value: 130 }));
+            assert.strictEqual(h.sentMsgs.length, 1);
+            assert.strictEqual(h.sentMsgs[0].alarmKey, undefined);
+        });
+
+        it("emits on 15s refresh without alarmKey", function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            h.sentMsgs.length = 0;
+            utils.clock.advance(15 * 1000);
+            assert.strictEqual(h.sentMsgs.length, 1);
+            assert.strictEqual(h.sentMsgs[0].alarmKey, undefined);
+            assert.strictEqual(h.sentMsgs[0].activeCount, 1);
+        });
+
+        it("emits on the output port without a dashboard group", function() {
+            h = createHarness({ noGroup: true });
+            h.emitAlarm(alarmEvent());
+            const msg = h.sentMsgs[h.sentMsgs.length - 1];
+            assert.strictEqual(msg.activeCount, 1);
+            assert.strictEqual(msg.alarmKey, "Alarms_HVAC:n1");
+            // No store publishes happened (no group/base).
+            assert.strictEqual(h.storeSets.length, 0);
+        });
+
+        it("carries alarmKey on ack commands", async function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            h.sentMsgs.length = 0;
+            await h.evts().onInput({ context: "ack", alarmKey: "Alarms_HVAC:n1" });
+            // Exactly ONE emission per command, with the command context.
+            assert.strictEqual(h.sentMsgs.length, 1);
+            const msg = h.sentMsgs[0];
+            assert.strictEqual(msg.alarmKey, "Alarms_HVAC:n1");
+            assert.strictEqual(msg.payload[0].acknowledged, true);
+            assert.strictEqual(msg.unackedCount, 0);
+        });
+
+        it("carries alarmKey on silence and unsilence commands", async function() {
+            h = createHarness();
+            h.emitAlarm(alarmEvent());
+            h.sentMsgs.length = 0;
+            await h.evts().onInput({ context: "silence", alarmKey: "Alarms_HVAC:n1", minutes: 30 });
+            assert.strictEqual(h.sentMsgs.length, 1);
+            assert.strictEqual(h.sentMsgs[0].alarmKey, "Alarms_HVAC:n1");
+            assert.strictEqual(h.sentMsgs[0].payload[0].silencedUntil, SIM_START + 30 * 60 * 1000);
+            // The silence is mirrored into the registry's shared state so
+            // alarm-service nodes honor it.
+            assert.strictEqual(
+                h.master.getSilences().get("Alarms_HVAC:n1"),
+                SIM_START + 30 * 60 * 1000
+            );
+
+            h.sentMsgs.length = 0;
+            await h.evts().onInput({ context: "unsilence", alarmKey: "Alarms_HVAC:n1" });
+            assert.strictEqual(h.sentMsgs.length, 1);
+            assert.strictEqual(h.sentMsgs[0].alarmKey, "Alarms_HVAC:n1");
+            assert.strictEqual(h.sentMsgs[0].payload[0].silencedUntil, null);
+            assert.strictEqual(h.master.getSilences().has("Alarms_HVAC:n1"), false);
+        });
+
+        it("emits on roster saves without alarmKey", async function() {
+            h = createHarness();
+            h.sentMsgs.length = 0;
+            await h.evts().onInput({
+                context: "roster",
+                payload: [{ id: "m1", name: "Frank", tier: 1, targets: ["ntfy://t"] }]
+            });
+            assert.strictEqual(h.sentMsgs.length, 1);
+            assert.strictEqual(h.sentMsgs[0].alarmKey, undefined);
+            assert.strictEqual(h.sentMsgs[0].activeCount, 0);
+        });
+
+        it("does not emit on unknown commands", async function() {
+            h = createHarness();
+            h.sentMsgs.length = 0;
+            await h.evts().onInput({ context: "bogus" });
+            assert.strictEqual(h.sentMsgs.length, 0);
+        });
     });
 });

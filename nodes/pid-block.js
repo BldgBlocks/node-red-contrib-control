@@ -81,9 +81,9 @@ module.exports = function(RED) {
         // ====================================================================
         // Initialize internal variables - for tracking changes and constraints
         // =====================================================================
-        let storekp = parseFloat(config.kp) || 0;
-        let storeki = parseFloat(config.ki) || 0;
-        let storekd = parseFloat(config.kd) || 0;
+        let storekp = utils.num(config.kp, 0);
+        let storeki = utils.num(config.ki, 0);
+        let storekd = utils.num(config.kd, 0);
         let storeOutMin = optionalNumber(config.outMin);
         let storeOutMax = optionalNumber(config.outMax);
 

@@ -1,6 +1,6 @@
 const assert = require("assert");
 const { EventEmitter } = require("events");
-const { helper, wait, waitForMessage, expectNoMessage } = require("./test-helpers");
+const { helper, RED, wait, waitForMessage, expectNoMessage } = require("./test-helpers");
 const alarmCollectorNode = require("../nodes/alarm-collector");
 const alarmConfigNode = require("../nodes/alarm-config");
 const alarmServiceNode = require("../nodes/alarm-service");
@@ -524,7 +524,255 @@ describe("alarm-service integration", function () {
             assert.strictEqual(notifyMsg.notify.title, "Direct mode 2");
             assert.deepStrictEqual(notifyMsg.notify.targets, ["ntfy://ntfy.sh/bob"]);
             assert.strictEqual(calls.length, 0, "direct mode must not spawn the CLI");
+
+            // Output-routing contract: plans land ONLY on output 2. The
+            // alarm relay for the same event must have arrived on output 1
+            // with the relay shape (no .notify field), and no plan-shaped
+            // message may appear on output 1.
+            const relayMsg = waitForMessage(out);
+            helper._RED.events.emit(eventName, {
+                topic: "Alarms_Direct3",
+                nodeId: "n3",
+                priority: "high",
+                state: true,
+                title: "Direct mode 3",
+                timestamp: new Date().toISOString(),
+                transition: "false → true"
+            });
+            const relayed = await relayMsg;
+            assert.strictEqual(relayed.notify, undefined,
+                "output 1 must not carry notify plans");
+            assert.strictEqual(relayed.status.state, "active");
+            assert.strictEqual(relayed.alarm.title, "Direct mode 3");
             done();
+        });
+    });
+
+    // ------------------------------------------------------------------
+    // Command handling: escalation saves, silence edge cases, clearAll
+    // ------------------------------------------------------------------
+
+    it("should route escalation commands to the master", async function () {
+        helper.load([alarmConfigNode, alarmCollectorNode, alarmServiceNode], buildServiceFlow(), async function () {
+            const service = helper.getNode("svc");
+            const registry = helper.getNode("ac1");
+            const out = helper.getNode("out");
+
+            // Consume the trigger relay, then drive the command.
+            const message = waitForMessage(out);
+            helper._RED.events.emit("bldgblocks:alarms:state-change", {
+                topic: "Alarms_Esc",
+                nodeId: "n1",
+                priority: "normal",
+                state: true,
+                title: "Escalation test",
+                timestamp: new Date().toISOString(),
+                transition: "false → true"
+            });
+            await message;
+
+            service.receive({
+                context: "escalation",
+                escalation: { urgent: [{ tier: 1, afterMs: 0 }, { tier: 2, afterMs: 600000 }] }
+            });
+
+            const esc = registry.getEscalation();
+            assert.strictEqual(esc.urgent.length, 2);
+            assert.strictEqual(esc.urgent[1].tier, 2);
+            // Other priorities keep defaults.
+            assert.ok(Array.isArray(esc.high));
+        });
+    });
+
+    it("should silence a known alarm and warn on an unknown key", async function () {
+        helper.load([alarmConfigNode, alarmCollectorNode, alarmServiceNode], buildServiceFlow(), async function () {
+            const service = helper.getNode("svc");
+            const out = helper.getNode("out");
+            const eventName = "bldgblocks:alarms:state-change";
+
+            const message = waitForMessage(out);
+            helper._RED.events.emit(eventName, {
+                topic: "Alarms_Silence",
+                nodeId: "n1",
+                priority: "normal",
+                state: true,
+                title: "Silence test",
+                timestamp: new Date().toISOString(),
+                transition: "false → true"
+            });
+            await message;
+
+            // Silence the known alarm for 30 minutes.
+            service.receive({ context: "silence", alarmKey: "Alarms_Silence:n1", minutes: 30 });
+            // Silence an unknown key — must warn, not throw.
+            service.receive({ context: "silence", alarmKey: "Alarms_Silence:missing", minutes: 30 });
+            // Silence with missing minutes on a known key — must not warn "unknown".
+            service.receive({ context: "silence", alarmKey: "Alarms_Silence:n1" });
+
+            // The node stays healthy: a getStatus round-trip still works.
+            const statusMsg = waitForMessage(out);
+            service.receive({ context: "getStatus" });
+            const status = await statusMsg;
+            assert.strictEqual(status.activeCount, 1);
+        });
+    });
+
+    it("should honor a GUI silence set via the registry (issue 1 sync)", async function () {
+        // The clock is a module-level singleton shared with the loaded
+        // nodes (see docs/CLOCK.md) — drive it via the test-helpers RED.
+        const clock = require("../nodes/utils")(RED).clock;
+        clock.startSimulation(1000000);
+        try {
+            helper.load([alarmConfigNode, alarmCollectorNode, alarmServiceNode], buildServiceFlow(), async function () {
+                const service = helper.getNode("svc");
+                const registry = helper.getNode("ac1");
+                const out = helper.getNode("out");
+                const eventName = "bldgblocks:alarms:state-change";
+
+                const message = waitForMessage(out);
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_Sync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: true,
+                    title: "Sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "false → true"
+                });
+                await message;
+
+                // Simulate the dashboard widget silencing the alarm: the GUI
+                // writes to the registry's shared silence state.
+                registry.setSilence("Alarms_Sync:n1", 30);
+
+                // Advance past the 15s sweep so the service adopts the
+                // registry silence into its local records.
+                clock.advance(15 * 1000);
+                const record = service.activeAlarms.get("Alarms_Sync:n1");
+                assert.ok(record.silencedUntil > 0,
+                    "service must adopt the registry silence on sweep");
+
+                // A re-trigger clears the shared silence (fresh episode).
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_Sync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: false,
+                    title: "Sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "true → false"
+                });
+                assert.strictEqual(registry.getSilences().has("Alarms_Sync:n1"), false);
+
+                // Service-side silence command mirrors into the registry.
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_Sync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: true,
+                    title: "Sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "false → true"
+                });
+                service.receive({ context: "silence", alarmKey: "Alarms_Sync:n1", minutes: 45 });
+                assert.ok(registry.getSilences().get("Alarms_Sync:n1") > 0,
+                    "service silence must mirror into registry");
+
+                // Unsilence clears both sides.
+                service.receive({ context: "unsilence", alarmKey: "Alarms_Sync:n1" });
+                assert.strictEqual(registry.getSilences().has("Alarms_Sync:n1"), false);
+            });
+        } finally {
+            clock.stopSimulation();
+        }
+    });
+
+    it("should adopt a registry ack set by the GUI on sweep (issue 1 sync)", async function () {
+        const clock = require("../nodes/utils")(RED).clock;
+        clock.startSimulation(1000000);
+        try {
+            helper.load([alarmConfigNode, alarmCollectorNode, alarmServiceNode], buildServiceFlow(), async function () {
+                const service = helper.getNode("svc");
+                const registry = helper.getNode("ac1");
+                const out = helper.getNode("out");
+                const eventName = "bldgblocks:alarms:state-change";
+
+                const message = waitForMessage(out);
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_AckSync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: true,
+                    title: "Ack sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "false → true"
+                });
+                await message;
+
+                // Simulate the GUI acking: the widget writes the persisted
+                // ack to the registry.
+                registry.recordAck("Alarms_AckSync:n1", "gui-operator");
+
+                // On the next sweep the service adopts the ack, which stops
+                // escalation for the episode.
+                clock.advance(15 * 1000);
+                const record = service.activeAlarms.get("Alarms_AckSync:n1");
+                assert.strictEqual(record.acknowledged, true);
+                assert.strictEqual(record.ackBy, "gui-operator");
+
+                // A fresh trigger clears the persisted ack (stale-ack rule).
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_AckSync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: false,
+                    title: "Ack sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "true → false"
+                });
+                helper._RED.events.emit(eventName, {
+                    topic: "Alarms_AckSync",
+                    nodeId: "n1",
+                    priority: "normal",
+                    state: true,
+                    title: "Ack sync test",
+                    timestamp: new Date().toISOString(),
+                    transition: "false → true"
+                });
+                assert.strictEqual(registry.getPersistedAcks().has("Alarms_AckSync:n1"), false);
+                assert.strictEqual(service.activeAlarms.get("Alarms_AckSync:n1").acknowledged, false);
+            });
+        } finally {
+            clock.stopSimulation();
+        }
+    });
+
+    it("clearAll should drop master persisted acks too", async function () {
+        helper.load([alarmConfigNode, alarmCollectorNode, alarmServiceNode], buildServiceFlow(), async function () {
+            const service = helper.getNode("svc");
+            const registry = helper.getNode("ac1");
+            const out = helper.getNode("out");
+            const eventName = "bldgblocks:alarms:state-change";
+
+            const message = waitForMessage(out);
+            helper._RED.events.emit(eventName, {
+                topic: "Alarms_ClearAll",
+                nodeId: "n1",
+                priority: "normal",
+                state: true,
+                title: "Clear all test",
+                timestamp: new Date().toISOString(),
+                transition: "false → true"
+            });
+            await message;
+
+            // Ack the alarm so the master persists an ack record.
+            service.receive({ context: "ack", alarmKey: "Alarms_ClearAll:n1", user: "tester" });
+            assert.strictEqual(registry.getPersistedAcks().size, 1);
+
+            // clearAll must clear both service state AND master acks.
+            service.receive({ context: "clearAll", payload: true });
+            assert.strictEqual(registry.getPersistedAcks().size, 0);
         });
     });
 });
