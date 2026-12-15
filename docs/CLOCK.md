@@ -196,8 +196,10 @@ Checklist for any node that touches time:
 
 **Migration status:** COMPLETE for all time-using nodes — `tstat-block`,
 `changeover-block`, `ramp-block`, `delay-block`, `frequency-block`,
-`rate-limit-block`, `history-collector`, `history-buffer`, wave engine (in
-`nodes/utils.js`), and the network bridge/point nodes. The only remaining
+`rate-limit-block`, wave engine (in `nodes/utils.js`), and the network
+bridge/point nodes. (`history-collector` and `history-buffer` were
+migrated too, but have since moved to `@bldgblocks/node-red-contrib-hvac`
+along with their own copy of `utils.js`.) The only remaining
 `Date.now()` is the clock's own `real.now` fallback in `nodes/utils.js`
 (intentional). `history-buffer`'s `checkHourBoundary` uses
 `new Date().getHours()` deliberately — that is wall-clock calendar logic,

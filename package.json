@@ -80,23 +80,15 @@
       "triangle-wave-block": "nodes/triangle-wave-block.js",
       "tstat-block": "nodes/tstat-block.js",
       "units-block": "nodes/units-block.js",
-      "alarm-collector": "nodes/alarm-collector.js",
-      "alarm-config": "nodes/alarm-config.js",
-      "alarm-service": "nodes/alarm-service.js",
       "global-getter": "nodes/global-getter.js",
       "global-setter": "nodes/global-setter.js",
-      "history-buffer": "nodes/history-buffer.js",
-      "history-collector": "nodes/history-collector.js",
-      "history-config": "nodes/history-config.js",
-      "history-service": "nodes/history-service.js",
       "network-point-discover": "nodes/network-point-discover.js",
       "network-point-read": "nodes/network-point-read.js",
       "network-point-register": "nodes/network-point-register.js",
       "network-point-write": "nodes/network-point-write.js",
       "network-service": "nodes/network-service.js",
       "network-service-bridge": "nodes/network-service-bridge.js",
-      "network-service-registry": "nodes/network-service-registry.js",
-      "ui-bb-alarm-center": "nodes/ui-bb-alarm-center.js"
+      "network-service-registry": "nodes/network-service-registry.js"
     }
   },
   "author": "BuildingBlocks",
@@ -114,14 +106,5 @@
     "eslint": "^8.57.1",
     "mocha": "^11.7.5",
     "node-red-node-test-helper": "^0.3.6"
-  },
-  "node-red-dashboard-2": {
-    "version": "1.0.0",
-    "widgets": {
-      "ui-bb-alarm-center": {
-        "output": "ui-bb-alarm-center.umd.js",
-        "component": "ui-bb-alarm-center"
-      }
-    }
   }
 }

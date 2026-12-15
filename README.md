@@ -32,6 +32,8 @@ The help section of every node describes the expected msg.context (data tag) for
 An 'and' block set to 4 slots must recieve `true` values on each inX at some point to evaluate to a `true` output. Where as, an 'or' block set to 4 inputs could have any input trigger a `true` evaluation. However, a remaining `true` would prevent evaluating to `false`. So the flow may look like 4 small tagging nodes configured in1,in2,in3,in4 connecting to the 'and' block and just wiring your branches of logic to those inputs. You can also negate or have multiple connected to an input and you can watch as each comes in to evaluate. Just try to keep it clean.
 
 ## Alarm Control Center
+> **Moved:** the Alarm Control Center (alarm-collector, alarm-service, alarm-config) and the history nodes (history-collector, history-config, history-buffer, history-service) now live in [@bldgblocks/node-red-contrib-hvac](https://github.com/BldgBlocks/node-red-contrib-hvac). Node type names are unchanged, so existing flows keep working after installing that package. The documentation below is retained for reference.
+
 A complete alarm system for buildings, built from four cooperating nodes plus a Dashboard 2.0 widget:
 
 - **alarm-collector** — watches a point (or any condition) and publishes alarm events on the `bldgblocks:alarms:state-change` bus with topic, priority (urgent/high/normal/low), title, message, and value.
