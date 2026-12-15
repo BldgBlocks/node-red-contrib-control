@@ -99,8 +99,8 @@
       "ui-bb-alarm-center": "nodes/ui-bb-alarm-center.js"
     }
   },
-  "author": "buildingblocks",
-  "license": "Apache-2.0 WITH Commons-Clause",
+  "author": "BuildingBlocks",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/BldgBlocks/node-red-contrib-control.git"
