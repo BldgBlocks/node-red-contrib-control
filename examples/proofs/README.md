@@ -29,6 +29,7 @@ full strategy. Each has a matching `test/*_scenario_spec.js`:
 - `and-debounce-scenario.json` / `or-debounce-scenario.json` — input debounce
 - `pid-scenario.json` (+ `-integral`, `-deadband`, `-disabled` variants) — PID control
 - `pid-physics-sim.json` — PID closed-loop against the physics plant model (BB-030)
+- `pid-tuning-supervisor.json` — flow-level tuning policy: windowed BB-030 behavior score + 10% hysteresis gate deciding accept/reject of relay auto-tune results (BB-037, design in `docs/FIELD-TUNE-REPEATABILITY.md`); probe in `test/pid-tuning-supervisor_spec.js`
 - `tstat-scenario.json` — thermostat call hysteresis and cycle counting
 - `tstat-changeover-scenario.json` — changeover mode selection feeding tstat calls (pair proof)
 - `network-lan-scenario.json` — bridge + point-read/point-write with a mocked remote device

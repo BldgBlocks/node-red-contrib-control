@@ -1,0 +1,85 @@
+[
+    {
+        "id": "pid-tune-tab",
+        "type": "tab",
+        "label": "PID tuning supervisor",
+        "disabled": false,
+        "info": "BB-037: flow-level tuning policy per docs/FIELD-TUNE-REPEATABILITY.md. The pid-block node stays simple (relay auto-tune + multi-pass median, BB-036); this flow owns the policy: windowed BB-030 composite score (settle + 10xovershoot + 20xperiodicRms over max(2xTu, 10 min)) and a 10% hysteresis gate. A new tune is accepted via msg.context gain updates only when the windowed score beats the deployed gain set by >10%; otherwise the tune is rejected and current gains kept. Owner philosophy: meet at the wiresheet \u2014 the policy is inspectable here, not hidden in node code."
+    },
+    {
+        "id": "pid-tune-score",
+        "type": "function",
+        "info": "Wires: pid-block output -> this function -> decision debug. Accept path emits {context,payload} messages for the pid-block context input (wire back in a live flow; in the proof the decision record is observed).",
+        "z": "pid-tune-tab",
+        "name": "windowed score + hysteresis gate",
+        "func": "// BB-037 tuning supervisor: windowed behavior score + 10% hysteresis gate.\n//\n// Input: { tuneResult: {Kp,Ki,Kd,...}, diagnostics: {...} } from pid-block.\n// Output: { context: \"kp\"|\"ki\"|\"kd\", payload } messages when ACCEPTED\n//         (wire these back to the pid-block context input), plus one\n//         decision record { decision: \"accept\"|\"reject\", ... }.\n//\n// Policy (docs/FIELD-TUNE-REPEATABILITY.md):\n//   score window = max(2 x Tu, 10 min), floor 30 samples\n//   composite score = settleTime/1000 + 10 x overshoot + 20 x periodicRms\n//   accept only when newScore < deployedScore x 0.9 (10% hysteresis)\n//   first tune with no baseline: accept unconditionally (bootstrap)\nconst WINDOW_MIN_MS = 600000;   // 10 min floor\nconst WINDOW_FLOOR_SAMPLES = 30;\nconst HYSTERESIS = 0.10;        // 10% improvement required\n\nconst flow = context.flow || {};\nflow.samples = flow.samples || [];\nflow.deployed = flow.deployed || null;   // { Kp, Ki, Kd, score }\ncontext.flow = flow;\n\nconst tr = msg.tuneResult;\nconst diag = msg.diagnostics || {};\nconst pv = typeof msg.payload === \"number\" ? msg.payload : null;\nconst sp = diag.setpoint;\n\n// 1. Collect a sample for the window.\nif (pv !== null && typeof sp === \"number\") {\n    flow.samples.push({ t: Date.now(), pv: pv });\n    if (flow.samples.length > 4000) flow.samples.shift();\n}\n\nif (!tr) { return [null, null]; }\n\n// 2. Window: max(2 x Tu, 10 min), floor 30 samples.\nconst tuMs = (tr.Tu || 0) * 1000;\nconst windowMs = Math.max(2 * tuMs, WINDOW_MIN_MS);\nconst cutoff = Date.now() - windowMs;\nconst window = flow.samples.filter(s => s.t >= cutoff);\nconst n = Math.max(window.length, WINDOW_FLOOR_SAMPLES);\n\n// 3. Composite behavior score over the window (lower is better).\nlet lastOutside = -Infinity;\nlet maxPv = -Infinity;\nlet sumSq = 0;\nfor (let i = 0; i < window.length; i++) {\n    const d = Math.abs(window[i].pv - sp);\n    if (d > 1) lastOutside = window[i].t;\n    if (window[i].pv > maxPv) maxPv = window[i].pv;\n    sumSq += (window[i].pv - sp) * (window[i].pv - sp);\n}\nconst settleS = lastOutside === -Infinity ? 0 : (Date.now() - lastOutside) / 1000;\nconst overshoot = Math.max(0, maxPv - sp);\nconst rms = window.length ? Math.sqrt(sumSq / window.length) : 0;\nconst score = settleS + 10 * overshoot + 20 * rms;\n\n// 4. Hysteresis gate.\nlet decision, reason;\nif (!flow.deployed) {\n    decision = \"accept\";\n    reason = \"bootstrap: no deployed baseline\";\n} else if (score < flow.deployed.score * (1 - HYSTERESIS)) {\n    decision = \"accept\";\n    reason = \"score \" + score.toFixed(2) + \" beats deployed \" + flow.deployed.score.toFixed(2) + \" by >10%\";\n} else {\n    decision = \"reject\";\n    reason = \"score \" + score.toFixed(2) + \" within hysteresis of deployed \" + flow.deployed.score.toFixed(2);\n}\n\nconst out = [];\nif (decision === \"accept\") {\n    out.push({ context: \"kp\", payload: tr.Kp });\n    out.push({ context: \"ki\", payload: tr.Ki });\n    out.push({ context: \"kd\", payload: tr.Kd });\n    flow.deployed = { Kp: tr.Kp, Ki: tr.Ki, Kd: tr.Kd, score: score };\n    flow.samples = [];  // new baseline: start a fresh window\n} else {\n    // Keep current gains; reset the window so the next tune is judged\n    // against a fresh measurement of the deployed set.\n    flow.samples = [];\n}\n\nnode.status({ fill: decision === \"accept\" ? \"green\" : \"yellow\", shape: \"dot\",\n    text: \"tune \" + decision + \": \" + reason });\n\nconst decisionMsg = {\n    decision: decision,\n    reason: reason,\n    score: score,\n    deployedScore: flow.deployed ? flow.deployed.score : null,\n    windowSamples: window.length,\n    windowMs: windowMs,\n    gains: { Kp: tr.Kp, Ki: tr.Ki, Kd: tr.Kd }\n};\n// Output 1: gain updates (accept path only). Output 2: decision record.\nreturn [out.length ? out : null, decisionMsg];",
+        "outputs": 2,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 120,
+        "wires": [
+            [
+                "pid-tune-gain"
+            ],
+            [
+                "pid-tune-decision"
+            ]
+        ]
+    },
+    {
+        "id": "pid-tune-gain",
+        "type": "function",
+        "z": "pid-tune-tab",
+        "name": "gain updates -> pid context",
+        "func": "// Pass-through: accept-path gain updates ({context, payload}) for the\n// pid-block context input. In a live flow wire this output back to the\n// pid-block's input; in the proof it terminates at a helper node.\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 760,
+        "y": 80,
+        "wires": [
+            [
+                "pid-tune-gain-watch"
+            ]
+        ]
+    },
+    {
+        "id": "pid-tune-decision",
+        "type": "debug",
+        "z": "pid-tune-tab",
+        "name": "decision",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 760,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "pid-tune-gain-watch",
+        "type": "debug",
+        "z": "pid-tune-tab",
+        "name": "gain updates",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1000,
+        "y": 80,
+        "wires": []
+    }
+]
