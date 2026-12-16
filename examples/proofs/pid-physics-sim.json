@@ -1,0 +1,54 @@
+[
+    {
+        "id": "pid-phys-tab",
+        "type": "tab",
+        "label": "PID physics sim",
+        "disabled": false,
+        "info": "BB-030: PID block closed-loop against a first-order plant model. Kp=2, Ki=0.05, Kd=0, setpoint=50, reverse action (heating), output 0-100."
+    },
+    {
+        "id": "pid-phys-node",
+        "type": "pid-block",
+        "z": "pid-phys-tab",
+        "name": "pid",
+        "inputProperty": "payload",
+        "outputProperty": "payload",
+        "kp": "2",
+        "kpType": "num",
+        "ki": "0.05",
+        "kiType": "num",
+        "kd": "0",
+        "kdType": "num",
+        "setpoint": "50",
+        "setpointType": "num",
+        "deadband": "0",
+        "deadbandType": "num",
+        "setpointRateLimit": "0",
+        "setpointRateLimitType": "num",
+        "dbBehavior": "ReturnToZero",
+        "outMin": "",
+        "outMinType": "num",
+        "outMax": "",
+        "outMaxType": "num",
+        "maxChange": "0",
+        "maxChangeType": "num",
+        "directAction": false,
+        "x": 200,
+        "y": 120,
+        "wires": [
+            [
+                "pid-phys-watch"
+            ]
+        ],
+        "run": true,
+        "runType": "bool"
+    },
+    {
+        "id": "pid-phys-watch",
+        "type": "helper",
+        "z": "pid-phys-tab",
+        "wires": [
+            []
+        ]
+    }
+]
