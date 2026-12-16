@@ -15,9 +15,6 @@ Each proof flow file (`.json`) contains one or more Node-RED flows demonstrating
 
 - `wave-blocks.json` — sine/triangle/sawtooth wave generation
 - `ramp-block.json` — linear ramp behavior
-- `boolean-coercion.json` — boolean type handling across logic nodes
-- `context-handling.json` — context message handling and validation
-- `timer-lifecycle.json` — timer cleanup and interval management
 
 ### Scenario proofs (simulated time)
 
@@ -31,6 +28,7 @@ full strategy. Each has a matching `test/*_scenario_spec.js`:
 - `call-status-scenario.json` — HVAC call aggregation and status
 - `and-debounce-scenario.json` / `or-debounce-scenario.json` — input debounce
 - `pid-scenario.json` (+ `-integral`, `-deadband`, `-disabled` variants) — PID control
+- `pid-physics-sim.json` — PID closed-loop against the physics plant model (BB-030)
 - `tstat-scenario.json` — thermostat call hysteresis and cycle counting
 - `tstat-changeover-scenario.json` — changeover mode selection feeding tstat calls (pair proof)
 - `network-lan-scenario.json` — bridge + point-read/point-write with a mocked remote device
@@ -87,4 +85,5 @@ See `wave-blocks.json` for a complete example demonstrating sine/triangle/sawtoo
 ## References
 
 - Node-RED import/export: https://nodered.org/docs/user-guide/editor/workspace/import-export
-- Verification plan: `../../VERIFICATION_PLAN.md`
+- Clock strategy: `docs/CLOCK.md`
+- Scenario harness: `test/scenario-harness.js`
