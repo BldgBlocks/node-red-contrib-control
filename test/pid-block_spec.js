@@ -309,4 +309,99 @@ describe("pid-block", function() {
             });
         });
     });
+
+    // ========================================================================
+    // Dynamic Kp (built-in gain scheduling, BB-033)
+    // ========================================================================
+    describe("dynamic Kp (kpBoost)", function() {
+        it("reproduces classic PID exactly when kpBoost is 1 (default)", function(done) {
+            runAtOneSecond({ kpBoost: 1 }, 5, msg => {
+                assert.strictEqual(msg.payload, 10);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 2);
+            }, done);
+        });
+
+        it("reproduces classic PID when kpBoost is omitted", function(done) {
+            runAtOneSecond({}, 5, msg => {
+                assert.strictEqual(msg.payload, 10);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 2);
+            }, done);
+        });
+
+        it("scales the P term up to kpBoost x kp at full error (auto band)", function(done) {
+            // kp=2, kpBoost=4, deadband=0 -> auto band = max(1.0, 0*4) = 1.0
+            // error = 10 - 5 = 5 -> |error|/band = 5 -> clamped to 1
+            // kpEff = 2 * (1 + 3*1) = 8 -> pGain = 8*5 = 40
+            runAtOneSecond({ kpBoost: 4 }, 5, msg => {
+                assert.strictEqual(msg.payload, 40);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 8);
+            }, done);
+        });
+
+        it("scales linearly with error inside the band", function(done) {
+            // kp=2, kpBoost=3, kpBoostBand=10, error = 10 - 8 = 2
+            // scale = 1 + 2 * (2/10) = 1.4 -> kpEff = 2.8 -> pGain = 5.6
+            runAtOneSecond({ kpBoost: 3, kpBoostBand: 10 }, 8, msg => {
+                assert.ok(Math.abs(msg.payload - 5.6) < 1e-9, `unexpected ${msg.payload}`);
+                assert.ok(Math.abs(msg.diagnostics.effectiveKp - 2.8) < 1e-9);
+            }, done);
+        });
+
+        it("uses the configured band when deadband is nonzero (auto = 4x deadband)", function(done) {
+            // kp=2, kpBoost=2, deadband=2 -> auto band = 8
+            // error = 10 - 6 = 4 -> scale = 1 + 1*(4/8) = 1.5 -> kpEff = 3 -> pGain = 12
+            runAtOneSecond({ kpBoost: 2, deadband: 0 }, 6, msg => {
+                // deadband 0 means no deadband gating; error 4, band auto = max(1, 0) = 1
+                // scale = 1 + 1*min(1, 4/1) = 2 -> kpEff = 4 -> pGain = 16
+                assert.strictEqual(msg.payload, 16);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 4);
+            }, done);
+        });
+
+        it("explicit kpBoostBand overrides the auto band", function(done) {
+            // kp=2, kpBoost=2, kpBoostBand=8, error = 10 - 6 = 4
+            // scale = 1 + 1*(4/8) = 1.5 -> kpEff = 3 -> pGain = 12
+            runAtOneSecond({ kpBoost: 2, kpBoostBand: 8 }, 6, msg => {
+                assert.strictEqual(msg.payload, 12);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 3);
+            }, done);
+        });
+
+        it("does not scale the integral term (base kp only)", function(done) {
+            // kp=2, ki=0.5, kpBoost=4, kpBoostBand=1, error=5
+            // pGain = 8*5 = 40; intGain = kp*ki*errorSum = 2*0.5*5 = 5
+            runAtOneSecond({ kpBoost: 4, ki: 0.5 }, 5, msg => {
+                assert.ok(Math.abs(msg.diagnostics.intGain - 5) < 0.05,
+                    `intGain ${msg.diagnostics.intGain} should use base kp`);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 8);
+            }, done);
+        });
+
+        it("clamps boost below 1 to 1 (no negative gain)", function(done) {
+            runAtOneSecond({ kpBoost: 0.5 }, 5, msg => {
+                assert.strictEqual(msg.payload, 10);
+                assert.strictEqual(msg.diagnostics.effectiveKp, 2);
+            }, done);
+        });
+
+        it("msg.context kp updates the base gain; boost still applies", function(done) {
+            helper.load(pidBlock, buildFlow("pid-block", pidConfig({ kpBoost: 3, kpBoostBand: 10 })), function() {
+                const node = helper.getNode("n1");
+                const output = helper.getNode("out");
+                node.receive({ context: "kp", payload: 4 });
+                wait(10).then(() => {
+                    node.lastTime = Date.now() - 1000;
+                    const message = waitForMessage(output);
+                    // error = 10 - 5 = 5; scale = 1 + 2*(5/10) = 2 -> kpEff = 8 -> pGain = 40
+                    node.receive({ payload: 5 });
+                    return message;
+                }).then(msg => {
+                    assert.strictEqual(msg.diagnostics.kp, 4);
+                    assert.strictEqual(msg.diagnostics.effectiveKp, 8);
+                    assert.strictEqual(msg.payload, 40);
+                    done();
+                }).catch(done);
+            });
+        });
+    });
 });

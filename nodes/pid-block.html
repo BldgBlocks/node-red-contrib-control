@@ -18,6 +18,16 @@
         <input type="hidden" id="node-input-kpType">
     </div>
     <div class="form-row">
+        <label for="node-input-kpBoost" title="Dynamic Kp: gain multiplier at maximum error (1 = off). Effective gain scales with error magnitude between Kp and Kp x KpBoost."><i class="fa fa-tachometer"></i> Kp Boost</label>
+        <input type="text" id="node-input-kpBoost" placeholder="1" step="any" min="1">
+        <input type="hidden" id="node-input-kpBoostType">
+    </div>
+    <div class="form-row">
+        <label for="node-input-kpBoostBand" title="Error magnitude at which Kp Boost reaches full effect (non-negative; 0 = auto: 4x deadband, min 1.0)"><i class="fa fa-arrows-h"></i> Kp Boost Band</label>
+        <input type="text" id="node-input-kpBoostBand" placeholder="auto" step="any" min="0">
+        <input type="hidden" id="node-input-kpBoostBandType">
+    </div>
+    <div class="form-row">
         <label for="node-input-ki" title="Integral gain (number)"><i class="fa fa-sliders"></i> Ki</label>
         <input type="text" id="node-input-ki" placeholder="0" step="any">
         <input type="hidden" id="node-input-kiType">
@@ -86,6 +96,10 @@
             outputProperty: { value: "payload", required: true },
             kp: { value: 0, required: true },
             kpType: { value: "num" },
+            kpBoost: { value: 1, required: true },
+            kpBoostType: { value: "num" },
+            kpBoostBand: { value: 0, required: true },
+            kpBoostBandType: { value: "num" },
             ki: { value: 0, required: true },
             kiType: { value: "num" },
             kd: { value: 0, required: true },
@@ -130,6 +144,18 @@
                     types: ["num", "msg", "flow", "global"],
                     typeField: "#node-input-kpType"
                 }).typedInput("type", node.kpType || "num").typedInput("value", node.kp);
+
+                $("#node-input-kpBoost").typedInput({
+                    default: "num",
+                    types: ["num", "msg", "flow", "global"],
+                    typeField: "#node-input-kpBoostType"
+                }).typedInput("type", node.kpBoostType || "num").typedInput("value", node.kpBoost);
+
+                $("#node-input-kpBoostBand").typedInput({
+                    default: "num",
+                    types: ["num", "msg", "flow", "global"],
+                    typeField: "#node-input-kpBoostBandType"
+                }).typedInput("type", node.kpBoostBandType || "num").typedInput("value", node.kpBoostBand);
 
                 $("#node-input-ki").typedInput({
                     default: "num",
@@ -209,7 +235,9 @@ Implements a PID controller with deadband, output limits, and tuning.
 ### Properties
 : inputProperty (string) : Message property to read the process value from (default: `payload`). Supports nested properties.
 : outputProperty (string) : Message property to write the control output to (default: `payload`). Supports nested properties.
-: kp (number) : Proportional gain. Default: 0.
+: kp (number) : Proportional gain (base). Default: 0.
+: kpBoost (number) : Dynamic Kp multiplier at maximum error (>= 1; 1 = off). Default: 1.
+: kpBoostBand (number) : Error magnitude for full Kp Boost effect (non-negative; 0 = auto: 4x deadband, min 1.0). Default: 0.
 : ki (number) : Integral gain. Default: 0.
 : kd (number) : Derivative gain. Default: 0.
 : setpoint (number) : Target setpoint. Default: 0.
@@ -235,6 +263,17 @@ Calculates PID control output every cycle based on the configured input property
 - **P (Proportional)**: Immediate response to error. `pGain = Kp × error`
 - **I (Integral)**: Removes steady-state offset by accumulating error over time with anti-windup clamping to prevent excessive accumulation when output limits are active.
 - **D (Derivative)**: Low-pass filtered to prevent noise amplification. Uses exponential smoothing (0.1 new + 0.9 old).
+
+**Dynamic Kp (built-in gain scheduling)**
+When `kpBoost > 1`, the effective proportional gain scales with error magnitude:
+`kpEff = kp * (1 + (kpBoost - 1) * min(1, |error| / band))`. Far from setpoint
+the loop reacts with up to `kpBoost x kp` (fast); near setpoint it settles to
+`kp` (steady dial-in). Only the P term is scaled — integral and derivative
+terms keep using the base gains, so anti-windup behavior stays predictable.
+`kpBoost = 1` (default) disables the feature and reproduces classic PID
+behavior exactly. `diagnostics.effectiveKp` reports the gain used this cycle.
+This replaces flow-level gain scheduling via separate `msg.context` messages
+(which cost a control cycle each).
 
 **Setpoint Rate Limiting**
 Smoothly ramps setpoint changes at configured rate (units per second) to prevent integrator wind-up and thermal shock. With `setpointRateLimit = 0`, setpoint changes immediately.

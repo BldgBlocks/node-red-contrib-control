@@ -75,6 +75,13 @@ module.exports = function(RED) {
         node.outMin = optionalNumber(config.outMin);  // Minimum output limit
         node.outMax = optionalNumber(config.outMax);  // Maximum output limit
         node.maxChange = parseFloat(config.maxChange);   // Maximum change per second (rate limiting)
+        // Dynamic Kp (built-in gain scheduling, BB-033): effective gain scales
+        // with error magnitude so the loop reacts fast far from setpoint and
+        // dials in steady near it. kpBoost = 1 disables (legacy behavior).
+        node.kpBoost = config.kpBoost !== undefined && config.kpBoost !== null && config.kpBoost !== ""
+            ? Math.max(1, parseFloat(config.kpBoost)) : 1;
+        node.kpBoostBandRaw = config.kpBoostBand !== undefined && config.kpBoostBand !== null && config.kpBoostBand !== ""
+            ? parseFloat(config.kpBoostBand) : null;  // null = auto (4x deadband, min 1.0)
         node.run = !!config.run;               // Controller enabled/disabled
         node.directAction = !!config.directAction;  // true=cooling (temp↑→out↑), false=heating (temp↑→out↓)
 
@@ -401,7 +408,8 @@ module.exports = function(RED) {
                 directAction: node.directAction,
                 kp: node.kp, 
                 ki: node.ki, 
-                kd: node.kd 
+                kd: node.kd,
+                effectiveKp: node.kp  // updated with kpEff after error calculation
             };
 
             // ================================================================
@@ -495,6 +503,25 @@ module.exports = function(RED) {
             // In both cases, output magnitude represents demand magnitude
             // ================================================================
             let error = node.directAction ? (input - node.setpoint) : (node.setpoint - input);
+
+            // ================================================================
+            // Dynamic Kp (built-in gain scheduling, BB-033)
+            // Effective gain scales with error magnitude:
+            //   kpEff = kp * (1 + (kpBoost - 1) * min(1, |error| / band))
+            // Far from setpoint -> up to kpBoost x kp (fast reaction);
+            // near setpoint -> kp (steady dial-in). kpBoost = 1 disables.
+            // Only the P term is scaled; I/D and anti-windup bounds keep
+            // using base kp so integral behavior stays predictable.
+            // ================================================================
+            let kpEff = node.kp;
+            if (node.kpBoost > 1) {
+                const band = node.kpBoostBandRaw !== null && node.kpBoostBandRaw > 0
+                    ? node.kpBoostBandRaw
+                    : Math.max(1.0, node.deadband * 4);  // auto band
+                const scale = 1 + (node.kpBoost - 1) * Math.min(1, Math.abs(error) / band);
+                kpEff = node.kp * scale;
+            }
+            outputMsg.diagnostics.effectiveKp = kpEff;
 
             // ================================================================
             // Relay Auto-Tuning (Improved Ziegler-Nichols)
@@ -606,7 +633,9 @@ module.exports = function(RED) {
             // D term: proportional to rate of change of error (filtered to prevent noise)
             // ================================================================
             // P term (proportional) - immediate response to error
-            let pGain = node.kp * error;
+            // Uses kpEff (dynamic Kp, BB-033): scales with error magnitude
+            // when kpBoost > 1; equals node.kp when boost is disabled.
+            let pGain = kpEff * error;
             
             // I term (integral) - eliminates steady-state error
             // Note: Kp is NOT applied here (already in errorSum constraint calculation)
@@ -681,9 +710,10 @@ module.exports = function(RED) {
                 errorSum: node.errorSum,  // Accumulated integral error
                 run: node.run,   // Controller enabled?
                 directAction: node.directAction,  // Direct/Reverse action mode
-                kp: node.kp,     // Proportional gain
+                kp: node.kp,     // Proportional gain (base)
                 ki: node.ki,     // Integral gain
-                kd: node.kd      // Derivative gain
+                kd: node.kd,     // Derivative gain
+                effectiveKp: kpEff  // Dynamic Kp actually applied (BB-033)
             };
 
             // ================================================================
