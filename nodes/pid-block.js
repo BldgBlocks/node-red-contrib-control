@@ -294,8 +294,8 @@ module.exports = function(RED) {
                         return;
                     }
                     if (msg.context === "tunePasses") {
-                        // Design note (BB-035): at most 3 passes — bounds
-                        // disturbance exposure; median-of-3 rejects outliers.
+                        // At most 3 passes — bounds disturbance exposure;
+                        // median-of-3 rejects outliers.
                         value = Math.min(value, 3);
                     }
                     if ((msg.context === "deadband" || msg.context === "maxChange" || msg.context === "setpointRateLimit") && value < 0) {
