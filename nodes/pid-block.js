@@ -67,6 +67,13 @@ module.exports = function(RED) {
         node.setpointRaw = parseFloat(config.setpoint);  // Raw setpoint value (before rate limiting)
         node.tuneMode = false;                 // Auto-tuning mode active?
         node.tuneData = { relayOutput: 1, peaks: [], lastPeak: null, lastTrough: null, oscillationCount: 0, startTime: null, Ku: 0, Tu: 0 };
+        // Multi-pass median tuning (BB-036): when tunePasses > 1, the relay
+        // tune runs that many times and the MEDIAN of per-pass gains is
+        // applied. Extra passes are skipped when pass results are already
+        // stable within the spread tolerance (15% per gain). Default 1 =
+        // classic single-pass behavior (unchanged).
+        node.tunePasses = 1;
+        node.tuneResults = [];
         node.kp = parseFloat(config.kp);       // Proportional gain
         node.ki = parseFloat(config.ki);       // Integral gain
         node.kd = parseFloat(config.kd);       // Derivative gain
@@ -274,12 +281,22 @@ module.exports = function(RED) {
                     if (done) done();
                     return;
                 }
-                if (["setpoint", "kp", "ki", "kd", "deadband", "outMin", "outMax", "maxChange", "setpointRateLimit"].includes(msg.context)) {
+                if (["setpoint", "kp", "ki", "kd", "deadband", "outMin", "outMax", "maxChange", "setpointRateLimit", "tunePasses"].includes(msg.context)) {
                     let value = parseFloat(msg.payload);
                     if (isNaN(value) || !isFinite(value)) {
                         utils.setStatusError(node, `invalid ${msg.context}`);
                         if (done) done();
                         return;
+                    }
+                    if (msg.context === "tunePasses" && (!Number.isInteger(value) || value < 1)) {
+                        utils.setStatusError(node, "invalid tunePasses (integer >= 1)");
+                        if (done) done();
+                        return;
+                    }
+                    if (msg.context === "tunePasses") {
+                        // Design note (BB-035): at most 3 passes — bounds
+                        // disturbance exposure; median-of-3 rejects outliers.
+                        value = Math.min(value, 3);
                     }
                     if ((msg.context === "deadband" || msg.context === "maxChange" || msg.context === "setpointRateLimit") && value < 0) {
                         utils.setStatusError(node, `invalid ${msg.context}`);
@@ -348,6 +365,7 @@ module.exports = function(RED) {
                     }
                     node.tuneMode = true;
                     node.tuneData = { relayOutput: 1, peaks: [], lastPeak: null, lastTrough: null, oscillationCount: 0, startTime: null, Ku: 0, Tu: 0 };
+                    node.tuneResults = [];  // multi-pass: per-pass gain records (BB-036)
                     node.errorSum = 0;
                     node.lastError = 0;
                     utils.setStatusBusy(node, "tune: starting relay auto-tuning...");
@@ -577,10 +595,47 @@ module.exports = function(RED) {
                     let avgPeakError = peakErrors.reduce((a, b) => a + b, 0) / peakErrors.length;
                     node.tuneData.Ku = relayAmplitude / (avgPeakError || 0.1);
 
-                    // Apply Ziegler-Nichols for conservative "no overshoot" response
-                    node.kp = 0.2 * node.tuneData.Ku;
-                    node.ki = 0.4 * node.kp / node.tuneData.Tu;
-                    node.kd = 0.066 * node.kp * node.tuneData.Tu;
+                    // Ziegler-Nichols gains for THIS pass (conservative "no overshoot")
+                    const passKp = 0.2 * node.tuneData.Ku;
+                    const passKi = 0.4 * passKp / node.tuneData.Tu;
+                    const passKd = 0.066 * passKp * node.tuneData.Tu;
+                    node.tuneResults.push({ Kp: passKp, Ki: passKi, Kd: passKd,
+                        Ku: node.tuneData.Ku, Tu: node.tuneData.Tu });
+
+                    // Multi-pass median tuning (BB-036): if more passes are
+                    // requested, restart the relay tune instead of applying
+                    // gains. Extra passes are skipped when results are already
+                    // stable within the 15% spread tolerance.
+                    const passesDone = node.tuneResults.length;
+                    if (passesDone < node.tunePasses) {
+                        const stable = node.tuneResults.length >= 2 &&
+                            node.tuneResults.every(r => {
+                                const spread = (v, ref) => ref === 0 ? Math.abs(v) < 1e-9 : Math.abs(v - ref) / Math.abs(ref) <= 0.15;
+                                const ref = node.tuneResults[0];
+                                return spread(r.Kp, ref.Kp) && spread(r.Ki, ref.Ki) && spread(r.Kd, ref.Kd);
+                            });
+                        if (!stable) {
+                            // Restart relay tuning for the next pass
+                            node.tuneData = { relayOutput: 1, peaks: [], lastPeak: null, lastTrough: null, oscillationCount: 0, startTime: null, Ku: 0, Tu: 0 };
+                            node.errorSum = 0;
+                            node.lastError = 0;
+                            utils.setStatusBusy(node, `tune: pass ${passesDone + 1} of ${node.tunePasses}...`);
+                            if (done) done();
+                            return;
+                        }
+                        // Stable within tolerance — skip remaining passes
+                        node.tunePasses = passesDone;
+                    }
+
+                    // Apply MEDIAN of per-pass gains (median of 1 = the pass itself)
+                    const median = arr => {
+                        const s = [...arr].sort((a, b) => a - b);
+                        const mid = Math.floor(s.length / 2);
+                        return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+                    };
+                    node.kp = median(node.tuneResults.map(r => r.Kp));
+                    node.ki = median(node.tuneResults.map(r => r.Ki));
+                    node.kd = median(node.tuneResults.map(r => r.Kd));
 
                     node.tuneMode = false;
                     writeOutput(0);
@@ -591,10 +646,12 @@ module.exports = function(RED) {
                         Kd: node.kd,
                         Ku: node.tuneData.Ku,
                         Tu: node.tuneData.Tu,
-                        oscillations: node.tuneData.oscillationCount
+                        oscillations: node.tuneData.oscillationCount,
+                        passes: node.tuneResults.length,
+                        perPass: node.tuneResults.map(r => ({ Kp: r.Kp, Ki: r.Ki, Kd: r.Kd }))
                     };
                     lastOutput = 0;
-                    utils.setStatusOK(node, `tune: completed, Kp=${node.kp.toFixed(2)}, Ki=${node.ki.toFixed(2)}, Kd=${node.kd.toFixed(2)}`);
+                    utils.setStatusOK(node, `tune: completed (${node.tuneResults.length} pass${node.tuneResults.length > 1 ? 'es' : ''}, median), Kp=${node.kp.toFixed(2)}, Ki=${node.ki.toFixed(2)}, Kd=${node.kd.toFixed(2)}`);
 
                     send(outputMsg);
                     if (done) done();

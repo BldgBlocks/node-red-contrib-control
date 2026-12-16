@@ -220,6 +220,110 @@ describe("pid-block", function() {
         });
     });
 
+    // ========================================================================
+    // Multi-pass median tuning (BB-036)
+    // ========================================================================
+    it("single-pass tune is unchanged when tunePasses is not set", function(done) {
+        const originalDateNow = Date.now;
+        let now = 1000;
+        Date.now = () => now;
+        helper.load(pidBlock, buildFlow("pid-block", pidConfig({ outMin: 0, outMax: 100 })), function() {
+            const node = helper.getNode("n1");
+            const output = helper.getNode("out");
+            node.receive({ context: "tune", payload: true });
+
+            wait(10).then(async () => {
+                let lastMessage;
+                for (const payload of [5, 15, 5, 15, 5, 15, 5]) {
+                    now += 1000;
+                    const message = waitForMessage(output);
+                    node.receive({ payload });
+                    lastMessage = await message;
+                }
+                return lastMessage;
+            }).then(lastMessage => {
+                const result = lastMessage.tuneResult;
+                assert.strictEqual(result.passes, 1);
+                assert.deepStrictEqual(result.perPass.length, 1);
+                // median of 1 = the pass itself
+                assert.strictEqual(result.Kp, result.perPass[0].Kp);
+                done();
+            }).catch(done).finally(() => {
+                Date.now = originalDateNow;
+            });
+        });
+    });
+
+    it("multi-pass tune applies the median of per-pass gains", function(done) {
+        const originalDateNow = Date.now;
+        let now = 1000;
+        Date.now = () => now;
+        helper.load(pidBlock, buildFlow("pid-block", pidConfig({ outMin: 0, outMax: 100 })), function() {
+            const node = helper.getNode("n1");
+            const output = helper.getNode("out");
+            node.tunePasses = 3;  // request 3 passes (context path tested separately)
+            node.receive({ context: "tune", payload: true });
+
+            // Collect all messages; the node emits nothing on intermediate
+            // pass-restart cycles, so we cannot await per-input.
+            const collected = [];
+            output.on("input", msg => collected.push(msg));
+
+            // Drive enough oscillations for 3 passes (each pass needs 4
+            // peaks). Feed alternating readings and advance the fake clock
+            // one second at a time; stop as soon as tuneResult arrives (the
+            // node may finish early when passes are stable within tolerance).
+            wait(10).then(async () => {
+                for (let i = 0; i < 60; i++) {
+                    now += 1000;
+                    node.receive({ payload: i % 2 === 0 ? 5 : 15 });
+                    await wait(2);  // let the async handler + send() settle
+                    if (collected.some(m => m.tuneResult)) break;
+                }
+                const lastMessage = collected[collected.length - 1];
+                return lastMessage;
+            }).then(lastMessage => {
+                const result = lastMessage.tuneResult;
+                assert.ok(result);
+                assert.ok(result.passes >= 1 && result.passes <= 3,
+                    "passes should be 1..3, got " + result.passes);
+                assert.strictEqual(result.perPass.length, result.passes);
+                // median math: middle value of sorted per-pass Kp
+                const kps = result.perPass.map(r => r.Kp).sort((a, b) => a - b);
+                const mid = Math.floor(kps.length / 2);
+                const expectedMedian = kps.length % 2 ? kps[mid] : (kps[mid - 1] + kps[mid]) / 2;
+                assert.strictEqual(result.Kp, expectedMedian);
+                done();
+            }).catch(done).finally(() => {
+                Date.now = originalDateNow;
+            });
+        });
+    });
+
+    it("rejects invalid tunePasses (non-integer or < 1)", function(done) {
+        helper.load(pidBlock, buildFlow("pid-block", pidConfig()), function() {
+            const node = helper.getNode("n1");
+            const output = helper.getNode("out");
+            node.receive({ context: "tunePasses", payload: 0 });
+            node.receive({ context: "tunePasses", payload: 2.5 });
+            expectNoMessage(output, 40).then(() => {
+                assert.strictEqual(node.tunePasses, 1);  // unchanged
+                done();
+            }).catch(done);
+        });
+    });
+
+    it("accepts valid tunePasses via context", function(done) {
+        helper.load(pidBlock, buildFlow("pid-block", pidConfig()), function() {
+            const node = helper.getNode("n1");
+            node.receive({ context: "tunePasses", payload: 3 });
+            setImmediate(() => {
+                assert.strictEqual(node.tunePasses, 3);
+                done();
+            });
+        });
+    });
+
     it("warns for an unknown context without completing with an error", function(done) {
         helper.load(pidBlock, buildFlow("pid-block", pidConfig()), function() {
             const node = helper.getNode("n1");

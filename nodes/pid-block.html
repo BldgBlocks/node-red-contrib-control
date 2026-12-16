@@ -224,13 +224,13 @@
 Implements a PID controller with deadband, output limits, and tuning.
 
 ### Inputs
-: context (string) : Configures settings (`"setpoint"`, `"kp"`, `"ki"`, `"kd"`, `"deadband"`, `"dbBehavior"`, `"outMin"`, `"outMax"`, `"maxChange"`, `"directAction"`, `"run"`, `"reset"`, `"tune"`). Unmatched values show a warning and are ignored.
-: payload (number | boolean | string) : Number for input/setpoint/kp/ki/kd/deadband/outMin/outMax/maxChange/tune kp, boolean for run/directAction/reset, string for dbBehavior (`"ReturnToZero"`, `"HoldLastResult"`).
+: context (string) : Configures settings (`"setpoint"`, `"kp"`, `"ki"`, `"kd"`, `"deadband"`, `"dbBehavior"`, `"outMin"`, `"outMax"`, `"maxChange"`, `"directAction"`, `"run"`, `"reset"`, `"tune"`, `"tunePasses"`). Unmatched values show a warning and are ignored.
+: payload (number | boolean | string) : Number for input/setpoint/kp/ki/kd/deadband/outMin/outMax/maxChange/tunePasses/tune kp, boolean for run/directAction/reset, string for dbBehavior (`"ReturnToZero"`, `"HoldLastResult"`).
 
 ### Outputs
 : outputProperty (number) : PID control output, written to the configured Output Property.
 : diagnostics (object) : `{ pGain, intGain, dGain, error, errorSum }`.
-: tuneResult (object) : `{ Kp, Ki, Kd, Ku, Tu }` when tuning completes.
+: tuneResult (object) : `{ Kp, Ki, Kd, Ku, Tu, passes, perPass }` when tuning completes. `Kp/Ki/Kd` are the median of per-pass gains; `perPass` holds each pass's `{ Kp, Ki, Kd }`.
 
 ### Properties
 : inputProperty (string) : Message property to read the process value from (default: `payload`). Supports nested properties.
@@ -317,6 +317,9 @@ Calculates conservative "no overshoot" gains:
 
 Tuning data persists across input messages but resets on flow restart. Progress shown in status bar during measurement.
 
+**Multi-pass median tuning**
+Send `{context: "tunePasses", payload: N}` (integer ≥ 1, clamped to 3, default 1) before tuning to repeat the relay tune N times and apply the **median** of the per-pass Ziegler-Nichols gains. This filters out one-off disturbances (a door opening, a load step) that skew a single pass. Extra passes are skipped early when all completed passes agree within a 15% spread tolerance per gain — a stable plant finishes after 2 passes even when more were requested. The `tuneResult` message reports `passes` (how many ran) and `perPass` (each pass's gains) so the spread is visible. Intermediate pass restarts emit no message; status shows `tune: pass X of N...`.
+
 **Output**
 Sends every calculation cycle: `{ payload: number, diagnostics: {...} }` showing P/I/D breakdown and current state. On tuning completion: `{ tuneResult: {...} }` with calculated gains and oscillation count.
 
@@ -325,6 +328,7 @@ Sends every calculation cycle: `{ payload: number, diagnostics: {...} }` showing
 - Missing `msg.payload` for config: No output, red status (`missing payload for X`).
 - Invalid context (non-string): No output, red status (`invalid context`).
 - Invalid setpoint/kp/ki/kd/deadband/outMin/outMax/maxChange/tune kp (non-numeric, non-finite): No output, red status (`invalid X`).
+- Invalid tunePasses (non-integer or < 1): No output, red status (`invalid tunePasses (integer >= 1)`).
 - Invalid deadband/maxChange (negative): No output, red status (`invalid X`).
 - Invalid run/directAction/reset (non-boolean, reset not true): No output, red status (`invalid X`).
 - Invalid dbBehavior (not `"ReturnToZero"`, `"HoldLastResult"`): No output, red status (`invalid dbBehavior`).
