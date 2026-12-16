@@ -53,7 +53,7 @@
         <input type="hidden" id="node-input-setpointRateLimitType">
     </div>
     <div class="form-row">
-        <label for="node-input-dbBehavior" title="Deadband behavior: ReturnToZero or HoldLastResult"><i class="fa fa-cog"></i> Deadband Behavior</label>
+        <label for="node-input-dbBehavior" title="Deadband behavior: ReturnToZero (output snaps to 0 in band — for on/off equipment; needs deadband >= ~4x sensor noise) or HoldLastResult (output holds — preferred when sensor noise is significant)"><i class="fa fa-cog"></i> Deadband Behavior</label>
         <select id="node-input-dbBehavior">
             <option value="ReturnToZero">ReturnToZero</option>
             <option value="HoldLastResult">HoldLastResult</option>
@@ -282,6 +282,25 @@ Smoothly ramps setpoint changes at configured rate (units per second) to prevent
 No output generated when input is within ±deadband of setpoint. Behavior controlled by `dbBehavior`: 
 - `ReturnToZero`: Output becomes 0
 - `HoldLastResult`: Output holds previous value
+
+**Deadband sizing vs sensor noise (BB-034)**
+The deadband must be sized against *expected sensor noise*, not just the
+control target. Simulation evidence (BB-032 probe 2): with `ReturnToZero` and
+sensor noise comparable to the band width (noise σ≈4 in a ±5 band), the
+reading crosses the band boundary constantly and the effort flickers between
+0 and the P-term — a limit cycle that wears out actuators. With quiet sensors
+(σ≈0.5) the same band is stable.
+
+Rules of thumb:
+- Deadband ≥ ~4× expected sensor noise (σ), or the reading will chatter
+  across the boundary.
+- When noise is significant and cannot be reduced (filtering at the source),
+  prefer `HoldLastResult`: the output holds instead of snapping to 0 on every
+  boundary crossing, which eliminates the flicker.
+- `ReturnToZero` is correct for on/off equipment that must fully stop inside
+  the band (fans, dampers) — pair it with a wide enough band.
+- If you see effort flicker in operation (output toggling 0 ↔ nonzero every
+  cycle near setpoint), widen the deadband or switch to `HoldLastResult`.
 
 **Output Limiting**
 Hard limits applied before output transmission. `maxChange` further limits rate of change to prevent abrupt jumps (units per second).

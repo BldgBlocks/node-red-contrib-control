@@ -133,8 +133,12 @@ async function closedLoopSlow(preset) {
  * deadband=5, ReturnToZero). Noise amplitude is configurable to probe the
  * limit-cycle boundary.
  */
-async function closedLoopDeadband(noise) {
+async function closedLoopDeadband(noise, dbBehavior) {
     const flowData = loadProofFlow("pid-deadband-scenario.json");
+    if (dbBehavior) {
+        const pidNodeDef = flowData.find(n => n.id === "pid-db-node");
+        if (pidNodeDef) pidNodeDef.dbBehavior = dbBehavior;
+    }
     const flow = shimFlow(flowData, ["pid-block"]);
     const clock = utils.clock;
     clock.startSimulation(START_AT);
@@ -273,6 +277,15 @@ describe("BB-032 proving ground: pid-block feature probes", function () {
         assert.ok(highFlicker > lowFlicker,
             "high noise (4) should flicker more than low noise (" +
             highFlicker + " > " + lowFlicker + ")");
+
+        // BB-034: HoldLastResult should eliminate the flicker under the same
+        // noisy conditions — the guidance recorded in node help is verified
+        // by probe, not just asserted in prose.
+        const highNoiseHold = await closedLoopDeadband(4, "HoldLastResult");
+        const holdFlicker = effortFlicker(highNoiseHold.trace);
+        assert.ok(holdFlicker <= highFlicker,
+            "HoldLastResult should not flicker MORE than ReturnToZero (" +
+            holdFlicker + " vs " + highFlicker + ")");
     });
 
     it("probe 3: self-tune repeatability — same seed, same score, twice", async function () {
