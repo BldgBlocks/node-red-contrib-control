@@ -73,6 +73,7 @@ module.exports = function(RED) {
             else state.priority[priority] = value;
             const result = utils.getHighestPriority(state);
             state.value = result.value;
+            state.payload = result.value;  // Keep payload in sync with the active value
             state.activePriority = result.priority;
             state.metadata = state.metadata || {
                 path: entry.path,
@@ -82,6 +83,14 @@ module.exports = function(RED) {
             state.metadata.lastSet = new Date().toISOString();
             await utils.setGlobalState(node, entry.path, store, state);
             RED.events.emit("bldgblocks:global:value-changed", { key: entry.path, store, data: state });
+
+            // Notify the owning register node so it forwards the new state to its
+            // downstream wiring (global-getters, logic nodes) without manual wiring.
+            const ownerNode = RED.nodes.getNode(entry.nodeId);
+            if (ownerNode && typeof ownerNode.receive === "function") {
+                ownerNode.receive({ ...state, action: "pointUpdate", requestId: msg.requestId });
+            }
+
             const requestedPriority = priority === "fallback" ? "fallback" : `P${priority}`;
             utils.sendSuccess(node, { ...msg, ...state, action: "write", requestId: msg.requestId }, done, `Wrote: ${requestedPriority}:${value} > Active: ${state.activePriority}:${state.value}`, pointId, "ring");
         }
