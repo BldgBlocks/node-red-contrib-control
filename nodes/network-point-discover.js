@@ -85,6 +85,18 @@ module.exports = function(RED) {
             const count = Object.values(data.message.networkProperties || {})
                 .reduce((total, paths) => total + Object.keys(paths || {}).length, 0);
             utils.setStatusChanged(node, `Discovered ${count} network points`);
+
+            // Emit event so nodes referencing remote points (e.g. write nodes)
+            // can learn point names/paths without polling
+            if (RED.events && typeof RED.events.emit === "function") {
+                RED.events.emit("bldgblocks:network:remote-discovered", {
+                    sourceNodeId: node.id,
+                    bridgeNodeId: node.bridgeNodeId,
+                    networkProperties: data.message.networkProperties || {},
+                    timestamp: data.timestamp
+                });
+            }
+
             node.send({
                 action: "discoverResult",
                 payload: data.message.networkProperties || {},

@@ -82,7 +82,8 @@ module.exports = function(RED) {
         // ====================================================================
         // Status refresh strategy:
         // 1. Event-driven: listen for registry updates and refresh immediately
-        // 2. Periodic: 10-minute interval with jitter to avoid thundering herd
+        // 2. Event-driven: listen for remote discovery and cache point names
+        // 3. Periodic: 10-minute interval with jitter to avoid thundering herd
         //    when many nodes deploy simultaneously
         // ====================================================================
         const STATUS_REFRESH_BASE_MS = 10 * 60 * 1000;  // 10 minutes
@@ -96,6 +97,24 @@ module.exports = function(RED) {
             }
         }
         RED.events.on("bldgblocks:network:registry-changed", onRegistryChanged);
+
+        // Listen for remote discovery results to cache point names
+        function onRemoteDiscovered(event) {
+            const properties = event.networkProperties || {};
+            // Search all stores for our point ID
+            for (const storeName of Object.keys(properties)) {
+                const paths = properties[storeName] || {};
+                for (const path of Object.keys(paths)) {
+                    const point = paths[path];
+                    if (point.pointId === node.pointId) {
+                        cachedName = point.path || point.name || path;
+                        utils.setStatusOK(node, getStatusText());
+                        return;
+                    }
+                }
+            }
+        }
+        RED.events.on("bldgblocks:network:remote-discovered", onRemoteDiscovered);
         
         // Schedule periodic refresh with jitter to spread out load
         function scheduleStatusRefresh() {
@@ -314,6 +333,7 @@ module.exports = function(RED) {
         node.on("close", function(done) {
             RED.events.removeListener("pointWrite:response", responseHandler);
             RED.events.removeListener("bldgblocks:network:registry-changed", onRegistryChanged);
+            RED.events.removeListener("bldgblocks:network:remote-discovered", onRemoteDiscovered);
             clearWriteTimeout();
             if (statusRefreshTimer) utils.clock.clearTimeout(statusRefreshTimer);
             pendingWrite = null;
