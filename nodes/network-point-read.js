@@ -39,9 +39,8 @@ module.exports = function(RED) {
         // Helper: Format status text
         // ====================================================================
         const getStatusText = function() {
-            // Try to look up metadata (name/path) for this point
-            const meta = utils.lookupPointMetadata(node.pointId);
-            let label = meta && meta.name ? meta.name : (meta && meta.path ? meta.path : null);
+            // Registry lookup via shared utility (name or path)
+            let label = utils.getPointName(node.pointId);
             
             // Use cached name from remote response if local lookup failed
             if (!label && node.cache.name) {

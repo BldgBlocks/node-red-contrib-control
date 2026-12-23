@@ -67,9 +67,8 @@ module.exports = function(RED) {
         // Helper: Resolve a display label for this point
         // ====================================================================
         function getPointLabel() {
-            // Try to look up metadata (name/path) for this point
-            const meta = utils.lookupPointMetadata(node.pointId);
-            let label = meta && meta.name ? meta.name : (meta && meta.path ? meta.path : null);
+            // Registry lookup via shared utility (name or path)
+            let label = utils.getPointName(node.pointId);
 
             // Fall back to name cached from a remote response
             if (!label && cachedName) {
@@ -79,6 +78,15 @@ module.exports = function(RED) {
             if (!label) label = `Point #${node.pointId}`;
             return label;
         }
+
+        // ====================================================================
+        // Periodic status refresh - keeps the point name in status current
+        // even when writes are infrequent (setpoints are written rarely)
+        // ====================================================================
+        const STATUS_REFRESH_MS = 30000;
+        let statusRefreshTimer = utils.clock.setInterval(() => {
+            utils.setStatusOK(node, getStatusText());
+        }, STATUS_REFRESH_MS);
 
         // ====================================================================
         // Helper: Get status text
@@ -282,6 +290,7 @@ module.exports = function(RED) {
         node.on("close", function(done) {
             RED.events.removeListener("pointWrite:response", responseHandler);
             clearWriteTimeout();
+            if (statusRefreshTimer) utils.clock.clearInterval(statusRefreshTimer);
             pendingWrite = null;
             done();
         });

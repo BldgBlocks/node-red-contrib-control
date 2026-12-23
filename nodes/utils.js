@@ -145,6 +145,17 @@ module.exports = function(RED) {
         return null;
     }
 
+    /**
+     * Resolve a human-friendly name for a point ID.
+     * Returns the registry metadata name/path if available, otherwise null.
+     * Nodes can poll this to keep status labels current.
+     */
+    function getPointName(pointId) {
+        const meta = lookupPointMetadata(pointId);
+        if (!meta) return null;
+        return meta.name || meta.path || null;
+    }
+
     function requiresEvaluation(type) { return type === "flow" || type === "global" || type === "msg" || type === "jsonata"; }
     
     // Safe evaluation helper (promisified)
@@ -722,6 +733,7 @@ module.exports = function(RED) {
         validateIntRange,
         registerRegistryNode,
         lookupPointMetadata,
+        getPointName,
         createWaveEngine,
         waveShapes,
         clock
