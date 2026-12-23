@@ -80,13 +80,37 @@ module.exports = function(RED) {
         }
 
         // ====================================================================
-        // Periodic status refresh - keeps the point name in status current
-        // even when writes are infrequent (setpoints are written rarely)
+        // Status refresh strategy:
+        // 1. Event-driven: listen for registry updates and refresh immediately
+        // 2. Periodic: 10-minute interval with jitter to avoid thundering herd
+        //    when many nodes deploy simultaneously
         // ====================================================================
-        const STATUS_REFRESH_MS = 30000;
-        let statusRefreshTimer = utils.clock.setInterval(() => {
-            utils.setStatusOK(node, getStatusText());
-        }, STATUS_REFRESH_MS);
+        const STATUS_REFRESH_BASE_MS = 10 * 60 * 1000;  // 10 minutes
+        const STATUS_REFRESH_JITTER_MS = 60 * 1000;      // up to 1 minute random offset
+        
+        // Listen for registry changes to refresh status immediately
+        function onRegistryChanged(event) {
+            // Only refresh if this event is for our point
+            if (event.pointId === node.pointId) {
+                utils.setStatusOK(node, getStatusText());
+            }
+        }
+        RED.events.on("bldgblocks:network:registry-changed", onRegistryChanged);
+        
+        // Schedule periodic refresh with jitter to spread out load
+        function scheduleStatusRefresh() {
+            const jitter = Math.random() * STATUS_REFRESH_JITTER_MS;
+            const delay = STATUS_REFRESH_BASE_MS + jitter;
+            
+            statusRefreshTimer = utils.clock.setTimeout(() => {
+                utils.setStatusOK(node, getStatusText());
+                scheduleStatusRefresh();  // Reschedule for next cycle
+            }, delay);
+        }
+        
+        // Start the periodic refresh cycle
+        let statusRefreshTimer = null;
+        scheduleStatusRefresh();
 
         // ====================================================================
         // Helper: Get status text
@@ -289,8 +313,9 @@ module.exports = function(RED) {
         // ====================================================================
         node.on("close", function(done) {
             RED.events.removeListener("pointWrite:response", responseHandler);
+            RED.events.removeListener("bldgblocks:network:registry-changed", onRegistryChanged);
             clearWriteTimeout();
-            if (statusRefreshTimer) utils.clock.clearInterval(statusRefreshTimer);
+            if (statusRefreshTimer) utils.clock.clearTimeout(statusRefreshTimer);
             pendingWrite = null;
             done();
         });

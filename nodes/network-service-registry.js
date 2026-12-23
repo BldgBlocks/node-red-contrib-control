@@ -32,6 +32,18 @@ module.exports = function(RED) {
                 meta = Object.assign({}, existing, meta);
             }
             node.points.set(pid, meta);
+            
+            // Emit event so listener nodes can refresh their status immediately
+            // (safe for test harnesses that don't provide RED.events)
+            if (RED.events && typeof RED.events.emit === "function") {
+                RED.events.emit("bldgblocks:network:registry-changed", {
+                    registryId: node.id,
+                    pointId: pid,
+                    path: meta.path,
+                    name: meta.name
+                });
+            }
+            
             return true;
         };
 
