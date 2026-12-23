@@ -29,6 +29,7 @@ module.exports = function(RED) {
         let lastWriteValue = null;
         let requestSequence = 0;
         let writeTimeout = null;       // Timeout guard for lost responses
+        let cachedName = null;         // Point name from remote responses
 
         const WRITE_TIMEOUT_MS = 10000;
 
@@ -47,8 +48,9 @@ module.exports = function(RED) {
                 writeTimeout = null;
                 if (pendingWrite !== requestId) return;  // Already resolved
                 pendingWrite = null;
-                const errorText = `Write timeout for point #${node.pointId} (no response after ${WRITE_TIMEOUT_MS}ms)`;
-                utils.setStatusError(node, `#${node.pointId}: write timeout`);
+                const label = getPointLabel();
+                const errorText = `Write timeout for ${label} #${node.pointId} (no response after ${WRITE_TIMEOUT_MS}ms)`;
+                utils.setStatusError(node, `${label}: write timeout`);
                 node.error(errorText);
                 node.send({
                     payload: lastWriteValue,
@@ -62,13 +64,31 @@ module.exports = function(RED) {
         }
 
         // ====================================================================
+        // Helper: Resolve a display label for this point
+        // ====================================================================
+        function getPointLabel() {
+            // Try to look up metadata (name/path) for this point
+            const meta = utils.lookupPointMetadata(node.pointId);
+            let label = meta && meta.name ? meta.name : (meta && meta.path ? meta.path : null);
+
+            // Fall back to name cached from a remote response
+            if (!label && cachedName) {
+                label = cachedName;
+            }
+
+            if (!label) label = `Point #${node.pointId}`;
+            return label;
+        }
+
+        // ====================================================================
         // Helper: Get status text
         // ====================================================================
         function getStatusText() {
+            const label = getPointLabel();
             if (lastWriteValue !== null) {
-                return `#${node.pointId} @${node.priority}: ${lastWriteValue}`;
+                return `${label} @${node.priority}: ${lastWriteValue}`;
             }
-            return `#${node.pointId} @${node.priority}: (no writes)`;
+            return `${label} @${node.priority}: (no writes)`;
         }
 
         // ====================================================================
@@ -86,8 +106,9 @@ module.exports = function(RED) {
             clearWriteTimeout();
 
             if (response.error) {
-                const errorText = `Write failed for point #${node.pointId}: ${response.error}`;
-                utils.setStatusError(node, `#${node.pointId}: ${response.error}`);
+                const label = getPointLabel();
+                const errorText = `Write failed for ${label} #${node.pointId}: ${response.error}`;
+                utils.setStatusError(node, `${label}: ${response.error}`);
                 node.error(errorText);  // Show in debug panel
                 node.send({
                     payload: lastWriteValue,
@@ -99,6 +120,14 @@ module.exports = function(RED) {
                 });
             } else {
                 lastWriteTime = utils.clock.now();
+
+                // Cache point name/path from the confirmation message metadata
+                if (response.message) {
+                    if (response.message.metadata) {
+                        cachedName = response.message.metadata.path || response.message.metadata.name;
+                    }
+                }
+
                 utils.setStatusChanged(node, getStatusText());
                 node.send({
                     payload: lastWriteValue,
