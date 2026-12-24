@@ -21,6 +21,24 @@ module.exports = function(RED) {
         return `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Network Point Discovery</title><style>body{font:14px sans-serif;margin:24px;color:#202124;background:#fff}h1{margin:0 0 6px}p{color:#5f6368;margin:0 0 20px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #dadce0;padding:8px;text-align:left}th{background:#f1f3f4}tr:nth-child(even){background:#fafafa}@media (prefers-color-scheme:dark){body{color:#e8eaed;background:#202124}p{color:#bdc1c6}th,td{border-color:#5f6368}th{background:#303134}tr:nth-child(even){background:#292a2d}}</style></head><body><h1>Network Point Discovery</h1><p>${rows.length} point record${rows.length === 1 ? "" : "s"} found${result?.timestamp ? ` at ${escapeHtml(new Date(result.timestamp).toLocaleString())}` : ""}.</p><table><thead><tr><th>Scope</th><th>Store</th><th>Registry</th><th>Path</th><th>Type</th><th>Point ID</th><th>Writable</th></tr></thead><tbody>${body}</tbody></table></body></html>`;
     }
 
+    // Flatten networkProperties into a sorted array of point records for the editor picker
+    function flattenDiscoveredPoints(result) {
+        const properties = result?.networkProperties || {};
+        const points = [];
+        for (const [scope, paths] of Object.entries(properties)) {
+            for (const [key, point] of Object.entries(paths || {})) {
+                points.push({
+                    pointId: point.pointId,
+                    path: point.path || key,
+                    store: point.store,
+                    type: point.type,
+                    writable: point.writable
+                });
+            }
+        }
+        return points.sort((a, b) => (a.pointId ?? 0) - (b.pointId ?? 0));
+    }
+
     if (!resultsEndpointRegistered && RED.httpAdmin) {
         resultsEndpointRegistered = true;
         RED.httpAdmin.get("/network-point-discover/:id/results", RED.auth.needsPermission("flows.read"), function(req, res) {
@@ -31,13 +49,22 @@ module.exports = function(RED) {
             }
             res.type("html").send(resultsPage(node.discoveryResult));
         });
+
+        // JSON list of discovered points for editor pickers (read/write nodes).
+        // Returns an empty array when discovery has not run yet.
+        RED.httpAdmin.get("/network-point-discover/:id/points", RED.auth.needsPermission("flows.read"), function(req, res) {
+            const node = RED.nodes.getNode(req.params.id);
+            if (!node || !node.discoveryResult) {
+                return res.json([]);
+            }
+            res.json(flattenDiscoveredPoints(node.discoveryResult));
+        });
     }
 
     function NetworkPointDiscoverNode(config) {
         RED.nodes.createNode(this, config);
         const node = this;
         node.bridgeNodeId = config.bridgeNodeId;
-        node.registryId = config.registryId || "";
         node.pendingRequestId = null;
         node.discoveryResult = null;
         node.requestSequence = 0;
@@ -86,19 +113,6 @@ module.exports = function(RED) {
             const count = Object.values(data.message.networkProperties || {})
                 .reduce((total, paths) => total + Object.keys(paths || {}).length, 0);
             utils.setStatusChanged(node, `Discovered ${count} network points`);
-
-            // Store the catalog in the registry so read/write editors can offer
-            // searchable point selection.
-            const registryNode = node.registryId ? RED.nodes.getNode(node.registryId) : null;
-            const bridgeNode = node.bridgeNodeId ? RED.nodes.getNode(node.bridgeNodeId) : null;
-            if (registryNode && typeof registryNode.storeRemoteCatalog === "function") {
-                registryNode.storeRemoteCatalog(
-                    node.bridgeNodeId,
-                    (bridgeNode && bridgeNode.name) || "",
-                    data.message.networkProperties || {},
-                    data.timestamp
-                );
-            }
 
             // Emit event so nodes referencing remote points (e.g. write nodes)
             // can learn point names/paths without polling

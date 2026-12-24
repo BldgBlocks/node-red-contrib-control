@@ -113,32 +113,48 @@
                     return;
                 }
 
-                // Find registry config node (any registry will do for now)
-                let registryId = null;
+                // Find discover nodes that use this bridge
+                const discoverNodes = [];
                 RED.nodes.eachNode(function(n) {
-                    if (n.type === "network-service-registry" && !registryId) registryId = n.id;
+                    if (n.type === "network-point-discover" && n.bridgeNodeId === node.bridgeNodeId) {
+                        discoverNodes.push(n);
+                    }
                 });
 
-                if (!registryId) {
+                if (discoverNodes.length === 0) {
                     $list.hide();
-                    $status.text("No registry config node found. Deploy a registry first.");
+                    $status.text("No discovery nodes configured for this bridge.");
                     return;
                 }
 
+                // Use the first discover node that has results
                 $status.text("Loading discovered points...");
-                $.getJSON(`network-point-registry/remote-points/${registryId}/${node.bridgeNodeId}`, function(points) {
-                    remotePoints = points || [];
-                    if (remotePoints.length === 0) {
-                        $list.hide();
-                        $status.text("No points discovered for this bridge. Run discovery first.");
-                    } else {
-                        $status.text(`${remotePoints.length} points discovered`);
-                        renderPointList("");
-                    }
-                }).fail(function() {
+                let loaded = false;
+                for (const discoverNode of discoverNodes) {
+                    if (!discoverNode.id) continue;
+                    
+                    $.getJSON(`network-point-discover/${discoverNode.id}/points`, function(points) {
+                        if (loaded) return;
+                        loaded = true;
+                        remotePoints = points || [];
+                        if (remotePoints.length === 0) {
+                            $list.hide();
+                            $status.text("No points discovered for this bridge. Run discovery first.");
+                        } else {
+                            $status.text(`${remotePoints.length} points discovered`);
+                            renderPointList("");
+                        }
+                    }).fail(function() {
+                        if (loaded) return;
+                        // Try next discover node or show error
+                    });
+                    break; // Only try first one for now
+                }
+                
+                if (!loaded) {
                     $list.hide();
-                    $status.text("Failed to load points");
-                });
+                    $status.text("Failed to load points. Deploy discovery node.");
+                }
             }
 
             function renderPointList(filter) {
