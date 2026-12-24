@@ -9,7 +9,7 @@ const callStatusNode = require("../nodes/call-status-block");
 const DEFAULTS = {
     callValue: "payload",         callValueType: "msg",
     statusValue: "status",        statusValueType: "msg",
-    pollInterval: "0.05",         // 50ms poll for fast tests
+    pollInterval: "0.05",         // 50ms self-check for fast tests
     statusTimeout: "0.3",         // 300ms for fast tests
     heartbeatTimeout: "0",        // disabled by default
     clearDelay: "0.2",            // 200ms
@@ -345,7 +345,7 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
-                // Change-suppressed output: the alarm raise arrives on a poll
+                // Change-suppressed output: the alarm raise arrives on a self-check
                 // tick, not on a message. Capture all outputs passively.
                 const allMsgs = [];
                 out.on("input", (msg) => allMsgs.push(msg));
@@ -560,7 +560,7 @@ describe("call-status-block", function() {
                     n1.receive({ payload: false, status: true });
 
                     // The alarm is level-based and raised on the same evaluation
-                    // (or the next poll tick). Wait for it.
+                    //  (or the next self-check tick). Wait for it.
                     await wait(200);
 
                     const alarm = allMsgs.find(m => m.status && m.status.alarm === true);
@@ -664,7 +664,7 @@ describe("call-status-block", function() {
                     // Deactivate call but status stays true (stuck)
                     n1.receive({ payload: false, status: true });
 
-                    // Wait past the clearDelay grace window; poll ticks keep
+                    // Wait past the clearDelay grace window; self-checks keep
                     // re-evaluating and raise the alarm.
                     await wait(400);
 
@@ -708,7 +708,7 @@ describe("call-status-block", function() {
                     await wait(30);
                     assert.strictEqual(n1.actualState, false, "status change pending debounce");
 
-                    // Wait for debounce to commit via poll ticks
+                    // Wait for debounce to commit via self-checks
                     await wait(200);
                     assert.strictEqual(n1.actualState, true, "should be committed after debounce settles");
                     assert.strictEqual(n1.requestedState, true);
@@ -1178,7 +1178,7 @@ describe("call-status-block", function() {
                     n1.receive({ payload: true, status: false });
                     await wait(400);  // wait past the 300ms heartbeat-based window
 
-                    // Verify alarm is active (raised on a poll tick)
+                    // Verify alarm is active (raised on a self-check)
                     const alarmMsg = allMsgs.find(m => m.status && m.status.alarm === true);
                     assert.ok(alarmMsg, "should be in alarm");
                     assert.strictEqual(alarmMsg.status.alarmMessage, "Status lost during run");
@@ -1211,7 +1211,7 @@ describe("call-status-block", function() {
                 out.on("input", (msg) => allMsgs.push(msg));
 
                 try {
-                    // Status=true without call → alarm raised on evaluation/poll
+                    // Status=true without call → alarm raised on evaluation/self-check
                     n1.receive({ payload: false, status: true });
                     await wait(150);
 
@@ -1251,7 +1251,7 @@ describe("call-status-block", function() {
                     // Establish RUNNING state
                     n1.receive({ payload: true, status: true });
 
-                    // Wait for heartbeat alarm — raised on a poll tick
+                    // Wait for heartbeat alarm — raised on a self-check
                     await wait(500);
                     const heartbeatAlarm = allMsgs.find(m => m.status && m.status.alarm === true);
                     assert.ok(heartbeatAlarm, "should be in heartbeat alarm");

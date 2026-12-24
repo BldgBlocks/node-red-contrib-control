@@ -96,10 +96,10 @@ describe("call-status-block scenarios (simulated time)", function() {
     it("alarms status-active-without-call", async function() {
         const { series } = await scenario([
             { t: 0, call: false, status: true }, // status on with no call
-            { t: 500, call: false, status: true } // poll tick re-evaluates
+            { t: 500, call: false, status: true } // self-check re-evaluates
         ]);
         const out = series["cs-watch"];
-        // The alarm is level-based: the poll tick (or second row) evaluates
+        // The alarm is level-based: the self-check tick (or second row) evaluates
         // status-without-call and raises it. An alarm output must appear.
         const alarm = out.find(m => m.status && m.status.alarm === true && /without call/i.test(m.status.alarmMessage));
         assert.ok(alarm, "status-without-call alarm raised");

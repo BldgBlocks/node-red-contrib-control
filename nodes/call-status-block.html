@@ -138,7 +138,7 @@ Both **Call Value** and **Status Value** are **typed inputs** — they can read 
 
 ### Properties
 
-- **Self-Check Interval** (number, seconds, min 0.1) — How often the node re-checks its time-based alarm windows when no message arrives. Default: `1`.
+- **Self-Check Interval** (number, seconds, min 0.1) — How often the node re-checks its time-based alarm windows when no message arrives. Default: `1`. Keep it shorter than the smallest timeout you use, or alarms will fire up to one interval late.
 - **Call Value** (typed input) — Source of the call (request) signal. Default: `msg.payload`. Can be `msg`, `flow`, `global`, or `bool`. Accepts `true/false/1/0/on/off/"1"/"0"`.
 - **Status Value** (typed input) — Source of the status (response) signal. Default: `msg.status`. Can be `msg`, `flow`, `global`, or `bool`.
 - **Status Timeout** (number) — Seconds to wait for the *first* status=true after call activates (0=disabled). Also the tolerance window for status-lost when heartbeat is disabled. Default: `30`.
