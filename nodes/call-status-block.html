@@ -15,6 +15,10 @@
         <input type="hidden" id="node-input-statusValueType">
     </div>
     <div class="form-row">
+        <label for="node-input-pollInterval" title="How often the node re-checks its time-based alarm windows (seconds, min 0.1)"><i class="fa fa-refresh"></i> Self-Check Interval</label>
+        <input type="number" id="node-input-pollInterval" placeholder="1" min="0.1" step="any">
+    </div>
+    <div class="form-row">
         <label for="node-input-statusTimeout" title="Time to wait for initial status response after call activates (seconds, 0=disabled)"><i class="fa fa-clock-o"></i> Status Timeout</label>
         <input type="number" id="node-input-statusTimeout" placeholder="30" min="0" step="any">
     </div>
@@ -67,6 +71,7 @@
             callValueType: { value: "msg" },
             statusValue: { value: "status" },
             statusValueType: { value: "msg" },
+            pollInterval: { value: 1, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && parseFloat(v) >= 0.1; } },
             statusTimeout: { value: 30, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && parseFloat(v) >= 0; } },
             heartbeatTimeout: { value: 0, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && parseFloat(v) >= 0; } },
             clearDelay: { value: 10, required: true, validate: function(v) { return !isNaN(parseFloat(v)) && parseFloat(v) >= 0; } },
@@ -112,11 +117,15 @@
 <script type="text/markdown" data-help-name="call-status-block">
 Monitors call and status signals to detect equipment faults, communication losses, and synchronization errors.
 
+### Architecture
+
+The node processes every incoming message immediately. In addition it re-checks its state every `Self-Check Interval` seconds so time-based alarms (status timeout, heartbeat staleness, clear-delay grace) are detected even when no message happens to arrive — flow/global-sourced signals are re-read on each check.
+
+Outputs are **change-suppressed**: a message is emitted only when something observable changed (call, status, state, or alarm transition), so self-checks do not flood downstream. Every alarm raise/clear is emitted exactly once, tagged with `msg.alarmEvent`.
+
 ### Inputs
 
-Both **Call Value** and **Status Value** are **typed inputs** — they can read from `msg` properties, `flow` variables, `global` variables, or static `bool` values.
-
-Every incoming message triggers the node to evaluate both values and process state transitions.
+Both **Call Value** and **Status Value** are **typed inputs** — they can read from `msg` properties, `flow` variables, `global` variables, or static `bool` values. On a self-check, msg-typed sources fall back to the last known values; flow/global sources are re-read fresh.
 
 : context (string) : Optional. Send `msg.context = "reset"` with `msg.payload = true` to reset all state and clear alarms.
 
@@ -124,18 +133,20 @@ Every incoming message triggers the node to evaluate both values and process sta
 
 : payload (boolean) : Current call/requested state (true=on, false=off).
 : status (object) : State information object with properties: call (boolean), status (boolean), alarm (boolean), alarmMessage (string).
-: diagnostics (object) : Internal state for monitoring with properties: state (state machine state), initialTimeout (boolean), heartbeatActive (boolean), neverReceivedStatus (boolean), lastStatusTime (milliseconds or null), timeSinceLastStatus (milliseconds or null).
+: alarmEvent (string) : Present only on the message where an alarm transitions — `"raise"` or `"clear"`. Downstream consumers can edge-trigger on this instead of diffing the alarm level.
+: diagnostics (object) : Internal state for monitoring with properties: state (state machine state), pollInterval (seconds), neverReceivedStatus (boolean), lastStatusTime (milliseconds or null), timeSinceLastStatus (milliseconds or null).
 
 ### Properties
 
-- **Call Value** (typed input) — Source of the call (request) signal. Default: `msg.payload`. Can be `msg`, `flow`, `global`, or `bool`.
+- **Self-Check Interval** (number, seconds, min 0.1) — How often the node re-checks its time-based alarm windows when no message arrives. Default: `1`.
+- **Call Value** (typed input) — Source of the call (request) signal. Default: `msg.payload`. Can be `msg`, `flow`, `global`, or `bool`. Accepts `true/false/1/0/on/off/"1"/"0"`.
 - **Status Value** (typed input) — Source of the status (response) signal. Default: `msg.status`. Can be `msg`, `flow`, `global`, or `bool`.
-- **Status Timeout** (number) — Seconds to wait for the *first* status=true after call activates (0=disabled). This is a one-shot timer for initial equipment response. Default: `30`.
-- **Heartbeat Timeout** (number) — Seconds for ongoing status freshness monitoring while running. Each status=true resets the timer. If it expires without a refresh, status is considered lost (0=disabled). Default: `0`.
-- **Clear Delay** (number) — Seconds to hold actual state after call deactivated (0=immediate). Default: `10`.
-- **Debounce** (number) — Milliseconds to filter status value changes (0=disabled). Default: `0`.
+- **Status Timeout** (number) — Seconds to wait for the *first* status=true after call activates (0=disabled). Also the tolerance window for status-lost when heartbeat is disabled. Default: `30`.
+- **Heartbeat Timeout** (number) — Seconds of allowed status silence while running. If no status=true arrives within this window during a run, status is considered lost (0=disabled). Default: `0`.
+- **Clear Delay** (number) — Grace period (seconds) after call deactivation before a still-active status is treated as "not clearing". Default: `10`.
+- **Debounce** (number) — Milliseconds a status change must persist before being committed (0 = built-in 100ms hysteresis only). Default: `0`.
 - **No Status On Run** (checkbox) — Alarm if no status response within initial timeout. Default: checked.
-- **Run Lost Status** (checkbox) — Alarm if equipment status becomes false while call is true. Default: unchecked.
+- **Run Lost Status** (checkbox) — Alarm if status is stale (heartbeat) or false during an active call. Default: unchecked.
 - **Status Without Call** (checkbox) — Alarm if equipment status is active without a call signal. Default: checked.
 - **No Status Message** (string) — Alarm text for no status. Default: `"No status received during run"`.
 - **Run Lost Message** (string) — Alarm text for status lost. Default: `"Status lost during run"`.
@@ -143,31 +154,28 @@ Every incoming message triggers the node to evaluate both values and process sta
 
 ### Details
 
-The block implements a 4-state controller: **IDLE** (call=false), **WAITING_FOR_STATUS** (call=true, status pending), **RUNNING** (call=true, status=true), and **STATUS_LOST** (call=true, status=false after previously being true).
+The block implements a 4-state controller: **IDLE** (call=false), **WAITING_FOR_STATUS** (call=true, no status yet), **RUNNING** (call=true, status=true), and **STATUS_LOST** (call=true, status=false after previously being true).
 
-On every incoming message, the node evaluates both the call and status typed inputs simultaneously. This means a single message can carry both signals (e.g., `msg.payload` for call and `msg.status` for equipment feedback).
-
-**Heartbeat refresh**: Repeated status=true values refresh the heartbeat timer even though the value hasn't changed. This is critical — equipment that continuously reports `status: true` must keep the heartbeat alive.
-
-**Debounce** only delays processing of status *value changes*. Same-value status updates always refresh the heartbeat immediately.
+Alarms are evaluated as **levels** on every message and self-check — recomputed from current state, never scheduled by orphan timers. This means:
+- Recovery is automatic: when the condition clears, the alarm clears on the next tick with `alarmEvent: "clear"`.
+- Stale timers cannot raise phantom alarms.
+- Timeout windows are re-measured against the clock, so they stay correct across message gaps.
 
 #### Alarm Conditions
 
-1. **No Status Response** (hysteresis: statusTimeout seconds) — Triggered when call=true but no status arrives within initial timeout.
-
-2. **Status Lost During Run** (hysteresis: 100ms) — Triggered when call=true, status was true, but status goes false mid-cycle. Also triggered by heartbeat timeout if enabled.
-
-3. **Status Active Without Call** (hysteresis: 100ms) — Triggered when status=true but call=false (and no clearTimer running), indicating unexpected equipment activity.
-
-4. **Status Not Clearing** (hysteresis: clearDelay+1 seconds) — Triggered when call=false but status remains true beyond the clear delay window.
+1. **No Status Response** — call=true, no status=true observed within `statusTimeout` of call activation.
+2. **Status Stale During Run** — running, but no status=true within `heartbeatTimeout` (requires Run Lost Status).
+3. **Status Lost During Run** — status was true, went false mid-run; alarms after the tolerance window (`heartbeatTimeout`, else `statusTimeout`, else 5s) since the last confirmed running observation (requires Run Lost Status).
+4. **Status Not Clearing** — call=false for longer than `clearDelay` while status remains true (equipment stuck on).
+5. **Status Without Call** — status=true while no call has ever been requested (unexpected equipment activity).
 
 #### HVAC Scenarios
 
-**Chiller with feedback**: Call Value = `msg.payload`, Status Value = `flow.chillerStatus`. Send `{payload: true}` to request. Chiller writes status to flow variable. Config: Status Timeout=30s, Heartbeat=30s, Run Lost Status=checked.
+**Chiller with feedback**: Call Value = `msg.payload`, Status Value = `flow.chillerStatus`. Self-Check Interval=1s, Status Timeout=30s, Heartbeat=30s, Run Lost Status=checked. The self-check re-reads the flow variable every second even if no messages arrive.
 
 **VAV box wireless**: Call Value = `msg.payload`, Status Value = `msg.status`. Config: Status Timeout=10s, Heartbeat=0 (disabled), No Status On Run=checked.
 
-**Pump with startup lag**: Call Value = `msg.payload`, Status Value = `global.pumpRunning`. Config: Status Timeout=8s, Heartbeat=15s, Clear Delay=3s, Debounce=200ms.
+**Pump with startup lag**: Call Value = `msg.payload`, Status Value = `global.pumpRunning`. Config: Self-Check Interval=2s, Status Timeout=8s, Heartbeat=15s, Clear Delay=3s, Debounce=200ms.
 
 ### Status
 - Green (dot): Running normally (call=ON, status=ON)

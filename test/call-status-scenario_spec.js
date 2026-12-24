@@ -47,8 +47,8 @@ describe("call-status-block scenarios (simulated time)", function() {
             { t: 9000, call: false, status: false } // status cleared
         ]);
         const out = series["cs-watch"];
-        // Every injected row produces an output
-        assert.ok(out.length >= 4, "one output per injected row");
+        // Output is change-suppressed: each state transition produces an output.
+        assert.ok(out.length >= 3, "outputs for each state transition");
         // The running row reports call+status both true, no alarm
         const running = out.find(m => m.payload === true && m.status && m.status.status === true);
         assert.ok(running, "running state observed");
@@ -96,21 +96,18 @@ describe("call-status-block scenarios (simulated time)", function() {
     it("alarms status-active-without-call", async function() {
         const { series } = await scenario([
             { t: 0, call: false, status: true }, // status on with no call
-            { t: 500, call: false, status: true } // second row lets the 100ms
-        ]);                                       // hysteresis timer fire+send
+            { t: 500, call: false, status: true } // poll tick re-evaluates
+        ]);
         const out = series["cs-watch"];
-        // The 100ms hysteresis timer fires after the first row's quiesce;
-        // the alarm output lands on a later collection. A subsequent row
-        // guarantees the timer has fired and its send() has been delivered.
+        // The alarm is level-based: the poll tick (or second row) evaluates
+        // status-without-call and raises it. An alarm output must appear.
         const alarm = out.find(m => m.status && m.status.alarm === true && /without call/i.test(m.status.alarmMessage));
         assert.ok(alarm, "status-without-call alarm raised");
     });
 
     it("debounces status flicker when configured", async function() {
-        // Debounce is 0 in the base flow; this test uses a dedicated flow
-        // variant by overriding config through a second proof file would be
-        // ideal, but instead we verify the no-debounce path here and leave
-        // debounce coverage to the and/or debounce proofs (Phase B next).
+        // Debounce is 0 in the base flow; verify the no-debounce path here
+        // (immediate commit) and leave debounce coverage to the unit spec.
         const { series } = await scenario([
             { t: 0, call: true, status: false },
             { t: 1000, call: true, status: true }

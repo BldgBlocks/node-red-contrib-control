@@ -9,6 +9,7 @@ const callStatusNode = require("../nodes/call-status-block");
 const DEFAULTS = {
     callValue: "payload",         callValueType: "msg",
     statusValue: "status",        statusValueType: "msg",
+    pollInterval: "0.05",         // 50ms poll for fast tests
     statusTimeout: "0.3",         // 300ms for fast tests
     heartbeatTimeout: "0",        // disabled by default
     clearDelay: "0.2",            // 200ms
@@ -104,7 +105,8 @@ describe("call-status-block", function() {
                     await p1;
                     await wait(50);
 
-                    // Second: status arrives
+                    // Second: status arrives. With debounce=0 the change
+                    // commits immediately on the message.
                     const p2 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
                     const msg = await p2;
@@ -225,21 +227,26 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                // Passive listener — output is change-suppressed, so a second
+                // identical message produces no output. Observe all messages.
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate call, status stays false
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    await p1;
 
                     // Wait past timeout — should NOT get an alarm
                     await wait(300);
 
-                    // Send another message to check state
-                    const p2 = waitForMessage(out);
+                    // Send another message to check state (no output expected —
+                    // nothing changed). Verify the node's internal state instead.
                     n1.receive({ payload: true, status: false });
-                    const msg = await p2;
+                    await wait(50);
 
-                    assert.strictEqual(msg.status.alarm, false);
+                    assert.strictEqual(n1.alarm, false, "node should not be in alarm");
+                    const alarmed = allMsgs.filter(m => m.status && m.status.alarm === true);
+                    assert.strictEqual(alarmed.length, 0, "no alarm output emitted");
                     done();
                 } catch(e) { done(e); }
             });
@@ -298,22 +305,23 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate and get status
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
                     await wait(50);
 
                     // Status goes false
-                    const p2 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    const msg = await p2;
 
                     // Wait past hysteresis
                     await wait(200);
 
-                    assert.strictEqual(msg.status.alarm, false);
+                    assert.strictEqual(n1.alarm, false, "node should not be in alarm");
+                    const alarmed = allMsgs.filter(m => m.status && m.status.alarm === true);
+                    assert.strictEqual(alarmed.length, 0, "no alarm output emitted");
                     done();
                 } catch(e) { done(e); }
             });
@@ -337,18 +345,21 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                // Change-suppressed output: the alarm raise arrives on a poll
+                // tick, not on a message. Capture all outputs passively.
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate and get status
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
 
                     // Wait for heartbeat to expire (200ms + margin)
-                    const p2 = waitForMessage(out, 1000);
-                    const msg = await p2;
+                    await wait(600);
 
-                    assert.strictEqual(msg.status.alarm, true);
-                    assert.strictEqual(msg.status.alarmMessage, "Status lost during run");
+                    const alarm = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(alarm, "heartbeat alarm output expected");
+                    assert.strictEqual(alarm.status.alarmMessage, "Status lost during run");
                     done();
                 } catch(e) { done(e); }
             });
@@ -387,15 +398,15 @@ describe("call-status-block", function() {
                     // If we get here without alarm, heartbeat is working
                     await wait(100);
 
-                    // Check final state
-                    const p2 = waitForMessage(out);
+                    // Check final state — change-suppressed output means a
+                    // same-value message produces no output; verify internals.
                     n1.receive({ payload: true, status: true });
-                    const msg = await p2;
+                    await wait(50);
 
                     // Should still be running, no alarm
-                    assert.strictEqual(msg.status.alarm, false);
-                    assert.strictEqual(msg.status.call, true);
-                    assert.strictEqual(msg.status.status, true);
+                    assert.strictEqual(n1.alarm, false, "should NOT alarm — heartbeat refreshed");
+                    assert.strictEqual(n1.requestedState, true);
+                    assert.strictEqual(n1.actualState, true);
                     done();
                 } catch(e) { done(e); }
             });
@@ -430,13 +441,13 @@ describe("call-status-block", function() {
                     await wait(50);
 
                     // Verify no alarm after 450ms of continuous same-value refreshes
-                    const p2 = waitForMessage(out);
+                    // (change-suppressed output: verify node internals)
                     n1.receive({ payload: true, status: true });
-                    const msg = await p2;
+                    await wait(50);
 
-                    assert.strictEqual(msg.status.alarm, false, "should NOT alarm — heartbeat was refreshed");
-                    assert.strictEqual(msg.status.call, true);
-                    assert.strictEqual(msg.status.status, true);
+                    assert.strictEqual(n1.alarm, false, "should NOT alarm — heartbeat was refreshed");
+                    assert.strictEqual(n1.requestedState, true);
+                    assert.strictEqual(n1.actualState, true);
                     done();
                 } catch(e) { done(e); }
             });
@@ -448,10 +459,13 @@ describe("call-status-block", function() {
     // ========================================================================
     describe("clear delay", function() {
 
-        it("should clear state after clearDelay expires", function(done) {
+        it("should alarm 'not clearing' when status stays true beyond clearDelay", function(done) {
+            // Polling architecture: the node no longer force-clears actualState
+            // after clearDelay. Instead, a still-true status beyond the grace
+            // window raises the "not clearing" alarm (equipment stuck on).
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
-                clearDelay: "0.2"  // 200ms
+                clearDelay: "0.2"  // 200ms grace
             });
 
             helper.load(callStatusNode, flow, async function() {
@@ -465,48 +479,58 @@ describe("call-status-block", function() {
                     await p1;
                     await wait(50);
 
-                    // Deactivate call
+                    // Deactivate call — status still true (winding down)
                     const p2 = waitForMessage(out);
                     n1.receive({ payload: false, status: true });
                     await p2;
 
-                    // Wait for clear delay to fire
+                    // Within the grace window the status must NOT alarm
+                    await wait(100);
+                    assert.strictEqual(n1.alarm, false, "no alarm inside grace window");
+
+                    // Past clearDelay with status still true → stuck alarm
                     const p3 = waitForMessage(out, 1000);
                     const msg = await p3;
-
                     assert.strictEqual(msg.status.call, false);
-                    assert.strictEqual(msg.status.status, false, "status should be cleared after delay");
-                    assert.strictEqual(msg.status.alarm, false);
+                    assert.strictEqual(msg.status.status, true, "status reflects equipment reality");
+                    assert.strictEqual(msg.status.alarm, true);
+                    assert.ok(/not clearing/i.test(msg.status.alarmMessage),
+                        `expected not-clearing alarm, got: ${msg.status.alarmMessage}`);
                     done();
                 } catch(e) { done(e); }
             });
         });
 
-        it("should clear state immediately when clearDelay=0", function(done) {
+        it("should clear gracefully when status follows call down within clearDelay", function(done) {
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
-                clearDelay: "0"
+                clearDelay: "0.3"
             });
 
             helper.load(callStatusNode, flow, async function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate and get status
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
                     await wait(50);
 
-                    // Deactivate call — immediate clear
-                    const p2 = waitForMessage(out);
+                    // Deactivate call, status clears within the grace window
                     n1.receive({ payload: false, status: true });
-                    const msg = await p2;
+                    await wait(100);
+                    n1.receive({ payload: false, status: false });
 
-                    // Should be immediately cleared (clearDelay=0)
-                    assert.strictEqual(msg.status.call, false);
-                    assert.strictEqual(msg.status.status, false);
+                    // Wait past clearDelay
+                    await wait(400);
+
+                    const alarmed = allMsgs.filter(m => m.status && m.status.alarm === true);
+                    assert.strictEqual(alarmed.length, 0, "normal shutdown should not alarm");
+                    assert.strictEqual(n1.alarm, false);
+                    assert.strictEqual(n1.actualState, false);
                     done();
                 } catch(e) { done(e); }
             });
@@ -518,7 +542,7 @@ describe("call-status-block", function() {
     // ========================================================================
     describe("status active without call", function() {
 
-        it("should alarm when status=true but call=false (no clear timer)", function(done) {
+        it("should alarm when status=true but call=false (cold node)", function(done) {
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
                 clearDelay: "0"
@@ -527,20 +551,21 @@ describe("call-status-block", function() {
             helper.load(callStatusNode, flow, async function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
-                n1.startupTime = 0;  // bypass startup grace for test
+
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
 
                 try {
                     // Send status=true without ever activating call
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: false, status: true });
-                    await p1;
 
-                    // Wait for hysteresis alarm (100ms)
-                    const p2 = waitForMessage(out, 1000);
-                    const msg = await p2;
+                    // The alarm is level-based and raised on the same evaluation
+                    // (or the next poll tick). Wait for it.
+                    await wait(200);
 
-                    assert.strictEqual(msg.status.alarm, true);
-                    assert.strictEqual(msg.status.alarmMessage, "Status active without call");
+                    const alarm = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(alarm, "status-without-call alarm expected");
+                    assert.strictEqual(alarm.status.alarmMessage, "Status active without call");
                     done();
                 } catch(e) { done(e); }
             });
@@ -557,27 +582,29 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Send status=true without call
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: false, status: true });
-                    await p1;
 
-                    // Wait past hysteresis window
+                    // Wait past any window
                     await wait(200);
 
                     // Check state — should NOT be in alarm
-                    const p2 = waitForMessage(out);
                     n1.receive({ payload: false, status: true });
-                    const msg = await p2;
+                    await wait(50);
 
-                    assert.strictEqual(msg.status.alarm, false, "should not alarm when statusWithoutCall disabled");
+                    assert.strictEqual(n1.alarm, false, "should not alarm when statusWithoutCall disabled");
+                    const alarmed = allMsgs.filter(m => m.status && m.status.alarm === true);
+                    assert.strictEqual(alarmed.length, 0, "no alarm output emitted");
                     done();
                 } catch(e) { done(e); }
             });
         });
 
-        it("should protect against status-without-call when clearTimer is active", function(done) {
+        it("should protect against status-without-call during clear grace period", function(done) {
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
                 clearDelay: "1"
@@ -594,15 +621,15 @@ describe("call-status-block", function() {
                     let msg = await p1;
                     assert.strictEqual(msg.status.alarm, false);
 
-                    // 2. Deactivate call (starts clearTimer with 1s delay)
+                    // 2. Deactivate call — grace period (clearDelay) applies
                     const p2 = waitForMessage(out);
                     n1.receive({ payload: false, status: true });
                     msg = await p2;
 
-                    // CRITICAL: While clearTimer is active, status=true doesn't alarm even
-                    // though call=false. The clearTimer provides grace-period protection via
-                    // the !node.clearTimer check in the alarm condition.
-                    assert.strictEqual(msg.status.alarm, false, "clearTimer naturally protects against false alarms");
+                    // CRITICAL: While the grace period is active, status=true
+                    // doesn't alarm even though call=false — the equipment is
+                    // allowed to wind down.
+                    assert.strictEqual(msg.status.alarm, false, "grace period protects against false alarms");
                     done();
                 } catch(e) { done(e); }
             });
@@ -615,37 +642,36 @@ describe("call-status-block", function() {
     describe("status not clearing alarm", function() {
 
         it("should alarm when status stays true after call deactivated beyond clearDelay", function(done) {
+            // Polling architecture: still-true status beyond the clearDelay
+            // grace window raises the "not clearing" alarm (stuck equipment).
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
-                clearDelay: "0.15"  // 150ms
+                clearDelay: "0.15"  // 150ms grace
             });
 
             helper.load(callStatusNode, flow, async function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate with status
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
                     await wait(50);
 
-                    // Deactivate call but status stays true
-                    const p2 = waitForMessage(out);
+                    // Deactivate call but status stays true (stuck)
                     n1.receive({ payload: false, status: true });
-                    await p2;
 
-                    // Wait for inactive status monitor (clearDelay + 1s = 1.15s)
-                    // but also wait for clear delay timer itself which fires at 150ms
-                    // The inactiveStatusTimer fires at (clearDelay + 1)*1000 = 1150ms
-                    // For test speed, we'll keep sending status=true to keep actualState true
-                    // so clearTimer fires at 150ms and clears actualState, which prevents
-                    // the inactiveStatusTimer alarm.
-                    // Actually the clearTimer forces actualState=false, so inactiveStatusTimer 
-                    // checks !requestedState && actualState which will be false.
-                    // Let's test with a longer clearDelay to catch the inactive alarm.
+                    // Wait past the clearDelay grace window; poll ticks keep
+                    // re-evaluating and raise the alarm.
+                    await wait(400);
 
+                    const alarm = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(alarm, "not-clearing alarm expected");
+                    assert.ok(/not clearing/i.test(alarm.status.alarmMessage),
+                        `expected not-clearing message, got: ${alarm.status.alarmMessage}`);
                     done();
                 } catch(e) { done(e); }
             });
@@ -668,51 +694,43 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Step 1: Activate call (status=false so no debounce needed)
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    await p1;
                     await wait(50);
 
-                    // Step 2: Send status=true — triggers debounce (100ms)
-                    const p2 = waitForMessage(out);
+                    // Step 2: Send status=true — starts debounce window (100ms).
+                    // actualState stays false until the window elapses.
                     n1.receive({ payload: true, status: true });
-                    await p2;  // Gets the immediate output (actualState still false)
+                    await wait(30);
+                    assert.strictEqual(n1.actualState, false, "status change pending debounce");
 
-                    // Wait for debounce to fire and process the status change
+                    // Wait for debounce to commit via poll ticks
                     await wait(200);
+                    assert.strictEqual(n1.actualState, true, "should be committed after debounce settles");
+                    assert.strictEqual(n1.requestedState, true);
 
-                    // Verify we're now in RUNNING state
-                    const pCheck = waitForMessage(out);
-                    n1.receive({ payload: true, status: true });
-                    const mCheck = await pCheck;
-                    assert.strictEqual(mCheck.diagnostics.state, "RUNNING", "should be RUNNING after debounce settles");
-                    await wait(50);
+                    // Verify RUNNING reached downstream
+                    const running = allMsgs.find(m => m.diagnostics && m.diagnostics.state === "RUNNING");
+                    assert.ok(running, "RUNNING state observed downstream");
 
                     // Step 3: Flip status false — starts new debounce (100ms)
-                    const p3 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    await p3;
                     await wait(30);
 
-                    // Step 4: Flip status back to true BEFORE debounce fires
-                    // This should cancel the pending false debounce
-                    const p4 = waitForMessage(out);
+                    // Step 4: Flip status back to true BEFORE debounce fires.
+                    // The candidate reverts — the pending false is discarded.
                     n1.receive({ payload: true, status: true });
-                    await p4;
 
                     // Wait past debounce window
                     await wait(200);
 
                     // Final check — should still be RUNNING (false was cancelled)
-                    const pFinal = waitForMessage(out);
-                    n1.receive({ payload: true, status: true });
-                    const msg = await pFinal;
-
-                    assert.strictEqual(msg.status.status, true);
-                    assert.strictEqual(msg.diagnostics.state, "RUNNING");
-                    assert.strictEqual(msg.status.alarm, false);
+                    assert.strictEqual(n1.actualState, true, "flicker cancelled — still true");
+                    assert.strictEqual(n1.alarm, false);
                     done();
                 } catch(e) { done(e); }
             });
@@ -896,8 +914,7 @@ describe("call-status-block", function() {
                     // diagnostics object
                     assert.ok(msg.diagnostics, "should have diagnostics object");
                     assert.ok(msg.diagnostics.hasOwnProperty("state"));
-                    assert.ok(msg.diagnostics.hasOwnProperty("initialTimeout"));
-                    assert.ok(msg.diagnostics.hasOwnProperty("heartbeatActive"));
+                    assert.ok(msg.diagnostics.hasOwnProperty("pollInterval"));
                     assert.ok(msg.diagnostics.hasOwnProperty("neverReceivedStatus"));
                     assert.ok(msg.diagnostics.hasOwnProperty("lastStatusTime"));
                     done();
@@ -1050,27 +1067,24 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Activate call
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    await p1;
                     await wait(50);
 
                     // Deactivate before timeout fires
-                    const p2 = waitForMessage(out);
                     n1.receive({ payload: false, status: false });
-                    await p2;
 
                     // Wait past original timeout
                     await wait(400);
 
                     // Should NOT have received an alarm
-                    const p3 = waitForMessage(out);
-                    n1.receive({ payload: false, status: false });
-                    const msg = await p3;
-
-                    assert.strictEqual(msg.status.alarm, false, "should not alarm after call deactivated");
+                    const alarmed = allMsgs.filter(m => m.status && m.status.alarm === true);
+                    assert.strictEqual(alarmed.length, 0, "should not alarm after call deactivated");
+                    assert.strictEqual(n1.alarm, false, "node should not be in alarm");
                     done();
                 } catch(e) { done(e); }
             });
@@ -1152,32 +1166,29 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Establish RUNNING state
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
                     await wait(50);
 
-                    // Status goes false → triggers status lost alarm (300ms heartbeat-based delay)
-                    const p2 = waitForMessage(out);
+                    // Status goes false → status lost alarm after tolerance window
                     n1.receive({ payload: true, status: false });
-                    await p2;
-                    await wait(400);  // wait for heartbeat-based delay
+                    await wait(400);  // wait past the 300ms heartbeat-based window
 
-                    // Verify alarm is active
-                    const p3 = waitForMessage(out);
-                    n1.receive({ payload: true, status: false });
-                    const alarmMsg = await p3;
-                    assert.strictEqual(alarmMsg.status.alarm, true, "should be in alarm");
+                    // Verify alarm is active (raised on a poll tick)
+                    const alarmMsg = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(alarmMsg, "should be in alarm");
                     assert.strictEqual(alarmMsg.status.alarmMessage, "Status lost during run");
-                    await wait(50);
 
                     // Status returns — should clear the alarm
-                    const p4 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    const recovered = await p4;
+                    await wait(50);
 
+                    const recovered = allMsgs.filter(m => m.status && m.status.alarm === false).pop();
+                    assert.ok(recovered, "recovery output expected");
                     assert.strictEqual(recovered.status.alarm, false, "alarm should be cleared");
                     assert.strictEqual(recovered.status.alarmMessage, "");
                     assert.strictEqual(recovered.diagnostics.state, "RUNNING");
@@ -1195,27 +1206,25 @@ describe("call-status-block", function() {
             helper.load(callStatusNode, flow, async function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
-                n1.startupTime = 0;  // bypass startup grace for test
+
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
 
                 try {
-                    // Status=true without call → triggers alarm (100ms hysteresis)
-                    const p1 = waitForMessage(out);
+                    // Status=true without call → alarm raised on evaluation/poll
                     n1.receive({ payload: false, status: true });
-                    await p1;
-                    await wait(150);  // wait for hysteresis
+                    await wait(150);
 
                     // Verify alarm
-                    const p2 = waitForMessage(out);
-                    n1.receive({ payload: false, status: true });
-                    const alarmMsg = await p2;
-                    assert.strictEqual(alarmMsg.status.alarm, true, "should alarm on status without call");
-                    await wait(50);
+                    const alarmMsg = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(alarmMsg, "should alarm on status without call");
 
                     // Status goes false — should clear alarm
-                    const p3 = waitForMessage(out);
                     n1.receive({ payload: false, status: false });
-                    const recovered = await p3;
+                    await wait(50);
 
+                    const recovered = allMsgs.filter(m => m.status && m.status.alarm === false).pop();
+                    assert.ok(recovered, "recovery output expected");
                     assert.strictEqual(recovered.status.alarm, false, "alarm should be cleared");
                     assert.strictEqual(recovered.diagnostics.state, "IDLE");
                     done();
@@ -1235,23 +1244,24 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Establish RUNNING state
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
 
-                    // Wait for heartbeat alarm to fire via timer callback
-                    // The heartbeat timer sends its own output when it expires
-                    const heartbeatAlarm = await waitForMessage(out, 1000);
-                    assert.strictEqual(heartbeatAlarm.status.alarm, true, "should be in heartbeat alarm");
-                    await wait(50);
+                    // Wait for heartbeat alarm — raised on a poll tick
+                    await wait(500);
+                    const heartbeatAlarm = allMsgs.find(m => m.status && m.status.alarm === true);
+                    assert.ok(heartbeatAlarm, "should be in heartbeat alarm");
 
                     // Fresh status=true arrives — should recover
-                    const p3 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    const recovered = await p3;
+                    await wait(50);
 
+                    const recovered = allMsgs.filter(m => m.status && m.status.alarm === false).pop();
+                    assert.ok(recovered, "recovery output expected");
                     assert.strictEqual(recovered.status.alarm, false, "alarm should be cleared");
                     assert.strictEqual(recovered.diagnostics.state, "RUNNING");
                     done();
@@ -1282,11 +1292,12 @@ describe("call-status-block", function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // Get to RUNNING state
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    await p1;
                     await wait(50);
 
                     // Status drops → status lost alarm fires (after 300ms heartbeat-based delay)
@@ -1294,13 +1305,15 @@ describe("call-status-block", function() {
                     await wait(400);
                     assert.strictEqual(n1.alarm, true, "status-lost alarm should be active");
 
-                    // Now call deactivates — alarm should clear immediately
-                    const p2 = waitForMessage(out);
+                    // Now call deactivates — alarm should clear on the next
+                    // evaluation (the run-alarm conditions no longer apply).
                     n1.receive({ payload: false, status: false });
-                    const msg = await p2;
+                    await wait(50);
 
-                    assert.strictEqual(msg.status.alarm, false,
+                    assert.strictEqual(n1.alarm, false,
                         "alarm should clear on call deactivation, not wait for clearDelay");
+                    const cleared = allMsgs.filter(m => m.status && m.status.alarm === false).pop();
+                    assert.ok(cleared, "clear output expected downstream");
                     done();
                 } catch(e) { done(e); }
             });
@@ -1404,49 +1417,47 @@ describe("call-status-block", function() {
             const flow = buildFlow("call-status-block", {
                 ...DEFAULTS,
                 statusTimeout: "1",
-                clearDelay: "0.15"
+                clearDelay: "0.3"
             });
 
             helper.load(callStatusNode, flow, async function() {
                 const n1 = helper.getNode("n1");
                 const out = helper.getNode("out");
 
+                const allMsgs = [];
+                out.on("input", (msg) => allMsgs.push(msg));
+
                 try {
                     // 1. Start IDLE
-                    const p1 = waitForMessage(out);
                     n1.receive({ payload: false, status: false });
-                    const m1 = await p1;
-                    assert.strictEqual(m1.diagnostics.state, "IDLE");
                     await wait(50);
+                    assert.strictEqual(n1.alarm, false);
 
                     // 2. Activate call → WAITING_FOR_STATUS
-                    const p2 = waitForMessage(out);
                     n1.receive({ payload: true, status: false });
-                    const m2 = await p2;
-                    assert.strictEqual(m2.diagnostics.state, "WAITING_FOR_STATUS");
                     await wait(50);
+                    const waiting = allMsgs.find(m => m.diagnostics && m.diagnostics.state === "WAITING_FOR_STATUS");
+                    assert.ok(waiting, "WAITING_FOR_STATUS observed");
 
                     // 3. Status arrives → RUNNING
-                    const p3 = waitForMessage(out);
                     n1.receive({ payload: true, status: true });
-                    const m3 = await p3;
-                    assert.strictEqual(m3.diagnostics.state, "RUNNING");
-                    assert.strictEqual(m3.status.alarm, false);
                     await wait(50);
+                    const running = allMsgs.find(m => m.diagnostics && m.diagnostics.state === "RUNNING");
+                    assert.ok(running, "RUNNING observed");
+                    assert.strictEqual(running.status.alarm, false);
 
-                    // 4. Deactivate call
-                    const p4 = waitForMessage(out);
+                    // 4. Deactivate call, status winds down within grace
                     n1.receive({ payload: false, status: true });
-                    const m4 = await p4;
-                    assert.strictEqual(m4.status.call, false);
-                    // status may still be true during clear delay
+                    await wait(100);
+                    n1.receive({ payload: false, status: false });
 
-                    // 5. Wait for clear delay to fire → back to IDLE
-                    const p5 = waitForMessage(out, 1000);
-                    const m5 = await p5;
-                    assert.strictEqual(m5.diagnostics.state, "IDLE");
-                    assert.strictEqual(m5.status.status, false);
-                    assert.strictEqual(m5.status.alarm, false);
+                    // 5. Wait past clearDelay — back to IDLE, no alarm
+                    await wait(400);
+                    assert.strictEqual(n1.alarm, false, "no alarm on graceful shutdown");
+                    assert.strictEqual(n1.actualState, false);
+                    const idle = allMsgs.filter(m => m.diagnostics && m.diagnostics.state === "IDLE").pop();
+                    assert.ok(idle, "IDLE observed");
+                    assert.strictEqual(idle.status.status, false);
 
                     done();
                 } catch(e) { done(e); }

@@ -15,6 +15,7 @@
         "callValueType": "msg",
         "statusValue": "status",
         "statusValueType": "msg",
+        "pollInterval": "0.2",
         "statusTimeout": "5",
         "heartbeatTimeout": "0",
         "clearDelay": "3",

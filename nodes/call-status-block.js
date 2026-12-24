@@ -6,23 +6,38 @@
 //
 // State machine: IDLE → WAITING_FOR_STATUS → RUNNING → STATUS_LOST
 //
-// Both "call" and "status" are typed inputs — they can come from msg properties,
-// flow variables, global variables, or static boolean values.
+// Both "call" and "status" are typed inputs — they can come from msg
+// properties, flow variables, global variables, or static boolean values.
+// On every incoming message (and on each periodic self-check, see below):
+//   1. Evaluate call value from typed inputs
+//   2. Evaluate status value from typed inputs
+//   3. Refresh status-freshness timestamps (only when status=true)
+//   4. Process state transitions and alarm conditions
 //
-// On every incoming message:
-//   1. Evaluate call value from typed input
-//   2. Evaluate status value from typed input
-//   3. Process state transitions and alarm conditions
+// The node also re-evaluates itself every pollInterval seconds. This is not
+// a polling architecture — upstream flows deliver messages on their own
+// schedule — it is a self-check so time-based alarms (status timeout,
+// heartbeat staleness, clear-delay grace) are detected even when no message
+// happens to arrive.
 //
-// Alarm conditions:
+// Alarm conditions (recomputed from state on every evaluation):
 //   - No status received within statusTimeout after call activates
-//   - Status lost during active call (goes false or heartbeat expires)
+//   - Status stale during active call (no status=true within heartbeatTimeout)
+//   - Status lost during active call (status goes false mid-cycle)
 //   - Status remains active after call deactivates (equipment stuck)
 //   - Status active without any call (unexpected equipment activity)
+//
+// Alarms are LEVEL signals recomputed from state on every evaluation. A
+// transition (raise/clear) is reported via msg.alarmEvent so downstream
+// consumers can edge-trigger without diffing.
 // ============================================================================
 
 module.exports = function(RED) {
     const utils = require('./utils')(RED);
+
+    // Fallback tolerance window when neither heartbeat nor status timeout is
+    // configured and status drops mid-run (ms).
+    const DEFAULT_LOST_WINDOW_MS = 5000;
 
     function CallStatusBlockNode(config) {
         RED.nodes.createNode(this, config);
@@ -33,14 +48,12 @@ module.exports = function(RED) {
         // ====================================================================
         const num = (v, fallback) => { const n = parseFloat(v); return isNaN(n) ? fallback : n; };
 
-        node.name = config.name;
-        node.isBusy = false;
-
         node.config = {
+            pollInterval: Math.max(num(config.pollInterval, 1), 0.1),  // seconds; floor 100ms
             statusTimeout: Math.max(num(config.statusTimeout, 30), 0),  // 0 = disabled
             heartbeatTimeout: Math.max(num(config.heartbeatTimeout, 0), 0),  // 0 = disabled
             clearDelay: Math.max(num(config.clearDelay, 10), 0),
-            debounce: Math.max(num(config.debounce, 0), 0),  // ms, 0 = disabled
+            debounce: Math.max(num(config.debounce, 0), 0),  // ms, 0 = disabled (immediate)
             runLostStatus: config.runLostStatus === true,
             noStatusOnRun: config.noStatusOnRun !== false,
             statusWithoutCall: config.statusWithoutCall !== false,
@@ -49,6 +62,12 @@ module.exports = function(RED) {
             statusWithoutCallMessage: config.statusWithoutCallMessage || "Status active without call"
         };
 
+        // Typed-input sources (re-evaluated on every message and self-check)
+        node.callValueConfig = config.callValue;
+        node.callValueTypeConfig = config.callValueType;
+        node.statusValueConfig = config.statusValue;
+        node.statusValueTypeConfig = config.statusValueType;
+
         // ====================================================================
         // Runtime state
         // ====================================================================
@@ -56,18 +75,18 @@ module.exports = function(RED) {
         node.actualState = false;         // What equipment is actually doing (status)
         node.alarm = false;
         node.alarmMessage = "";
-        node.lastStatusTime = null;
+        node.lastStatusTime = null;       // Last time status=true was observed
+        node.lastChangeTime = null;       // When requestedState last changed
         node.neverReceivedStatus = true;
+        node.callDeactivatedAt = null;    // Timestamp of last call off transition
 
-        // ====================================================================
-        // Timer management
-        // ====================================================================
-        node.initialStatusTimer = null;   // Timeout waiting for first status response
-        node.heartbeatTimer = null;       // Continuous heartbeat verification timer
-        node.statusLostTimer = null;      // Hysteresis timer for status lost alarm
-        node.inactiveStatusTimer = null;  // Timer to verify status goes inactive
-        node.clearTimer = null;           // Timer to clear state after call ends
-        node.debounceTimer = null;        // Debounce status flicker
+        // Debounce state
+        node.pendingStatus = null;        // Candidate status value awaiting confirmation
+        node.pendingStatusSince = null;   // When the candidate first appeared
+
+        // Output bookkeeping
+        node.lastOutput = null;           // Last output message sent (change detection)
+        node.lastAlarmEvent = null;       // "raise" | "clear" | null
 
         // ====================================================================
         // State machine
@@ -83,29 +102,31 @@ module.exports = function(RED) {
             if (!node.requestedState) {
                 return STATES.IDLE;
             }
-            if (node.requestedState && node.neverReceivedStatus) {
+            if (node.neverReceivedStatus) {
                 return STATES.WAITING_FOR_STATUS;
             }
-            if (node.requestedState && node.actualState) {
+            if (node.actualState) {
                 return STATES.RUNNING;
             }
-            if (node.requestedState && !node.actualState && !node.neverReceivedStatus) {
-                return STATES.STATUS_LOST;
-            }
-            return STATES.IDLE;
+            return STATES.STATUS_LOST;
         }
 
         // ====================================================================
         // Typed-input evaluation helpers
-        // NOTE: local variant — also accepts numeric 1/0 as true/false,
-        // which the shared utils.evalBool does not.
+        // NOTE: local variant — also accepts numeric 1/0 and common string
+        // forms ("1"/"0"/"on"/"off", case-insensitive) as true/false.
         // ====================================================================
         function evalBool(configValue, configType, fallback, msg) {
             return utils.evaluateNodeProperty(configValue, configType, node, msg)
                 .then(val => {
                     if (typeof val === "boolean") return val;
-                    if (val === "true" || val === 1) return true;
-                    if (val === "false" || val === 0) return false;
+                    if (typeof val === "string") {
+                        const lower = val.toLowerCase();
+                        if (lower === "true" || lower === "1" || lower === "on") return true;
+                        if (lower === "false" || lower === "0" || lower === "off") return false;
+                    }
+                    if (val === 1) return true;
+                    if (val === 0) return false;
                     return fallback;
                 })
                 .catch(() => fallback);
@@ -115,7 +136,7 @@ module.exports = function(RED) {
         // Output builder
         // ====================================================================
         function buildOutput() {
-            return {
+            const out = {
                 payload: node.requestedState,
                 status: {
                     call: node.requestedState,
@@ -125,19 +146,49 @@ module.exports = function(RED) {
                 },
                 diagnostics: {
                     state: getCurrentState(),
-                    initialTimeout: !!node.initialStatusTimer,
-                    heartbeatActive: !!node.heartbeatTimer,
+                    pollInterval: node.config.pollInterval,
                     neverReceivedStatus: node.neverReceivedStatus,
                     lastStatusTime: node.lastStatusTime,
                     timeSinceLastStatus: node.lastStatusTime ? utils.clock.now() - node.lastStatusTime : null
                 }
             };
+            if (node.lastAlarmEvent) {
+                out.alarmEvent = node.lastAlarmEvent;
+            }
+            return out;
+        }
+
+        // Send only when something observable changed (or on explicit force).
+        // Keeps self-check evaluations from flooding downstream with identical
+        // messages while guaranteeing every raise/clear transition is emitted
+        // exactly once (alarmEvent rides on the changed message).
+        function maybeSend(force) {
+            const out = buildOutput();
+            const prev = node.lastOutput;
+            const changed = !prev ||
+                prev.payload !== out.payload ||
+                prev.status.call !== out.status.call ||
+                prev.status.status !== out.status.status ||
+                prev.status.alarm !== out.status.alarm ||
+                prev.status.alarmMessage !== out.status.alarmMessage ||
+                prev.diagnostics.state !== out.diagnostics.state ||
+                out.alarmEvent !== undefined;
+            if (force || changed) {
+                node.lastOutput = out;
+                node.send(out);
+            }
+            return changed;
         }
 
         // ====================================================================
         // Status display
         // ====================================================================
         function updateNodeStatus() {
+            // Transient error statuses (e.g. invalid reset) are held briefly
+            // so a self-check doesn't clobber them instantly.
+            if (node.suppressStatusUpdateUntil && utils.clock.now() < node.suppressStatusUpdateUntil) {
+                return;
+            }
             const state = getCurrentState();
             let text;
 
@@ -145,13 +196,11 @@ module.exports = function(RED) {
                 text = `ALARM: ${node.alarmMessage} | call:${node.requestedState} status:${node.actualState}`;
                 utils.setStatusError(node, text);
             } else if (state === STATES.WAITING_FOR_STATUS) {
-                text = `call:ON status:WAITING | initial timeout`;
+                text = `call:ON status:WAITING | timeout ${node.config.statusTimeout}s`;
                 utils.setStatusBusy(node, text);
-            } else if (node.requestedState && node.actualState && node.heartbeatTimer) {
-                text = `call:ON status:ON | running heartbeat:${node.config.heartbeatTimeout}s`;
-                utils.setStatusOK(node, text);
             } else if (node.requestedState && node.actualState) {
-                text = `call:ON status:ON | running`;
+                const hb = node.config.heartbeatTimeout > 0 ? ` | heartbeat:${node.config.heartbeatTimeout}s` : "";
+                text = `call:ON status:ON | running${hb}`;
                 utils.setStatusOK(node, text);
             } else if (!node.requestedState && node.actualState) {
                 text = `call:OFF status:ON | waiting for deactivation`;
@@ -159,9 +208,6 @@ module.exports = function(RED) {
             } else if (node.requestedState && !node.actualState && !node.neverReceivedStatus) {
                 text = `call:ON status:OFF | status lost`;
                 utils.setStatusWarn(node, text);
-            } else if (!node.requestedState && !node.actualState) {
-                text = `call:OFF status:OFF | idle`;
-                utils.setStatusUnchanged(node, text);
             } else {
                 text = `call:OFF status:OFF | idle`;
                 utils.setStatusUnchanged(node, text);
@@ -169,315 +215,249 @@ module.exports = function(RED) {
         }
 
         // ====================================================================
-        // Timer management
+        // Status change confirmation (debounce)
+        //
+        // When debounce is configured, a status change must persist across
+        // the window before it is committed to actualState. The window is
+        // measured against the clock (messages and self-check evaluations
+        // both advance it) — no timer objects, nothing to leak or clobber.
+        // Debounce=0 commits immediately.
         // ====================================================================
-        function clearAllTimers() {
-            if (node.initialStatusTimer) { utils.clock.clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
-            if (node.heartbeatTimer) { utils.clock.clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
-            if (node.statusLostTimer) { utils.clock.clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
-            if (node.inactiveStatusTimer) { utils.clock.clearTimeout(node.inactiveStatusTimer); node.inactiveStatusTimer = null; }
-            if (node.clearTimer) { utils.clock.clearTimeout(node.clearTimer); node.clearTimer = null; }
-            if (node.debounceTimer) { utils.clock.clearTimeout(node.debounceTimer); node.debounceTimer = null; }
-        }
-
-        // ====================================================================
-        // Heartbeat monitoring — continuous status freshness check
-        // ====================================================================
-        function startHeartbeatMonitoring(send) {
-            if (!node.config.heartbeatTimeout || node.config.heartbeatTimeout <= 0) {
-                return;  // Heartbeat monitoring disabled
+        function updateDebounce(newStatus, now) {
+            if (node.config.debounce <= 0) {
+                // No debounce — commit immediately.
+                node.pendingStatus = null;
+                node.pendingStatusSince = null;
+                return newStatus !== node.actualState;
             }
 
-            if (node.heartbeatTimer) {
-                utils.clock.clearTimeout(node.heartbeatTimer);
-            }
-
-            node.heartbeatTimer = utils.clock.setTimeout(() => {
-                node.heartbeatTimer = null;
-
-                // Only alarm if call is still active
-                if (!node.requestedState) return;
-
-                const timeSinceLastUpdate = node.lastStatusTime
-                    ? utils.clock.now() - node.lastStatusTime
-                    : Infinity;
-
-                if (timeSinceLastUpdate > node.config.heartbeatTimeout * 1000) {
-                    // Status hasn't been refreshed within heartbeat window
-                    if (node.config.runLostStatus) {
-                        node.alarm = true;
-                        node.alarmMessage = node.config.runLostStatusMessage;
-                        send(buildOutput());
-                        updateNodeStatus();
-                    }
-                } else {
-                    // Status was refreshed recently, schedule next check
-                    startHeartbeatMonitoring(send);
+            if (node.pendingStatus !== null && newStatus === node.pendingStatus) {
+                // Candidate re-observed (a self-check re-reads the same value
+                // or a message confirms it) — commit once the window has
+                // elapsed.
+                if (now - node.pendingStatusSince >= node.config.debounce) {
+                    node.pendingStatus = null;
+                    node.pendingStatusSince = null;
+                    return true;
                 }
-            }, node.config.heartbeatTimeout * 1000);
+                return false;
+            }
+
+            if (newStatus === node.actualState) {
+                // Observed value matches the committed state — nothing to
+                // confirm; discard any stale candidate.
+                node.pendingStatus = null;
+                node.pendingStatusSince = null;
+                return false;
+            }
+
+            // New candidate (or the previous one reverted) — (re)start the
+            // confirmation window.
+            node.pendingStatus = newStatus;
+            node.pendingStatusSince = now;
+            return false;
         }
 
         // ====================================================================
-        // Inactive status monitoring — verify equipment deactivates
+        // Alarm evaluation — recomputed from state on every evaluation.
+        // Level-based: a stale timer can never raise a phantom alarm, and
+        // recovery is automatic on the next evaluation.
         // ====================================================================
-        function startInactiveStatusMonitoring(send) {
-            if (node.inactiveStatusTimer) {
-                utils.clock.clearTimeout(node.inactiveStatusTimer);
-            }
-
-            node.inactiveStatusTimer = utils.clock.setTimeout(() => {
-                node.inactiveStatusTimer = null;
-                if (!node.requestedState && node.actualState) {
-                    node.alarm = true;
-                    node.alarmMessage = "Status not clearing after call deactivated";
-                    send(buildOutput());
-                    updateNodeStatus();
-                }
-            }, (node.config.clearDelay + 1) * 1000);
-        }
-
-        // ====================================================================
-        // Process call state change
-        // ====================================================================
-        function processCallChange(newCall, send) {
-            if (newCall === node.requestedState) {
-                return false;  // No change
-            }
-
-            node.requestedState = newCall;
+        function evaluateAlarms(now) {
+            const cfg = node.config;
+            let alarm = false;
+            let message = "";
 
             if (node.requestedState) {
-                // === Call activated ===
-                node.neverReceivedStatus = true;
-                node.alarm = false;
-                node.alarmMessage = "";
+                // --- Call active: run-related conditions ---
 
-                // Clear timers from previous cycle
-                clearAllTimers();
+                // 1. No status received within the initial timeout.
+                if (cfg.noStatusOnRun && cfg.statusTimeout > 0 && node.neverReceivedStatus) {
+                    const waited = node.lastChangeTime ? now - node.lastChangeTime : 0;
+                    if (waited >= cfg.statusTimeout * 1000) {
+                        alarm = true;
+                        message = cfg.noStatusOnRunMessage;
+                    }
+                }
 
-                // Start timeout waiting for initial status response
-                if (node.config.noStatusOnRun && node.config.statusTimeout > 0) {
-                    node.initialStatusTimer = utils.clock.setTimeout(() => {
-                        node.initialStatusTimer = null;
-                        if (node.neverReceivedStatus && node.requestedState) {
-                            node.alarm = true;
-                            node.alarmMessage = node.config.noStatusOnRunMessage;
-                            send(buildOutput());
-                            updateNodeStatus();
-                        }
-                    }, node.config.statusTimeout * 1000);
+                // 2. Status stale during run (heartbeat freshness).
+                if (!alarm && !node.neverReceivedStatus && node.actualState &&
+                    cfg.heartbeatTimeout > 0 && cfg.runLostStatus) {
+                    const age = node.lastStatusTime ? now - node.lastStatusTime : Infinity;
+                    if (age > cfg.heartbeatTimeout * 1000) {
+                        alarm = true;
+                        message = cfg.runLostStatusMessage;
+                    }
+                }
+
+                // 3. Status explicitly false mid-run — alarm only after the
+                // tolerance window (heartbeat, else status timeout, else 5s)
+                // has passed since the last confirmed running observation.
+                if (!alarm && !node.neverReceivedStatus && !node.actualState && cfg.runLostStatus) {
+                    const window = cfg.heartbeatTimeout > 0
+                        ? cfg.heartbeatTimeout * 1000
+                        : (cfg.statusTimeout > 0 ? cfg.statusTimeout * 1000 : DEFAULT_LOST_WINDOW_MS);
+                    const sinceRunning = node.lastStatusTime ? now - node.lastStatusTime : window;
+                    if (sinceRunning >= window) {
+                        alarm = true;
+                        message = cfg.runLostStatusMessage;
+                    }
                 }
             } else {
-                // === Call deactivated ===
-                // Clear run-related timers and alarms — they are no longer
-                // relevant once the call is off.
-                if (node.initialStatusTimer) { utils.clock.clearTimeout(node.initialStatusTimer); node.initialStatusTimer = null; }
-                if (node.heartbeatTimer) { utils.clock.clearTimeout(node.heartbeatTimer); node.heartbeatTimer = null; }
-                if (node.statusLostTimer) { utils.clock.clearTimeout(node.statusLostTimer); node.statusLostTimer = null; }
-                if (node.debounceTimer) { utils.clock.clearTimeout(node.debounceTimer); node.debounceTimer = null; }
+                // --- Call inactive ---
 
-                // Clear any "during run" alarm (e.g. status lost) — no longer
-                // meaningful now that the call itself is off.
-                node.alarm = false;
-                node.alarmMessage = "";
-
-                // Monitor that status goes inactive
-                if (node.actualState) {
-                    startInactiveStatusMonitoring(send);
-                }
-
-                // Schedule clear of state after delay
-                if (node.config.clearDelay > 0) {
-                    node.clearTimer = utils.clock.setTimeout(() => {
-                        node.clearTimer = null;
-                        node.actualState = false;
-                        node.alarm = false;
-                        node.alarmMessage = "";
-                        node.neverReceivedStatus = true;
-                        send(buildOutput());
-                        updateNodeStatus();
-                    }, node.config.clearDelay * 1000);
-                } else {
-                    node.actualState = false;
-                    node.alarm = false;
-                    node.alarmMessage = "";
-                    node.neverReceivedStatus = true;
-                }
-            }
-
-            return true;  // State changed
-        }
-
-        // ====================================================================
-        // Process status update (after debounce, if applicable)
-        // ====================================================================
-        function processStatusChange(newStatus, send) {
-            node.actualState = newStatus;
-
-            // Clear status lost hysteresis on status going true
-            if (node.statusLostTimer && newStatus === true) {
-                utils.clock.clearTimeout(node.statusLostTimer);
-                node.statusLostTimer = null;
-            }
-
-            // If call active and status true → running, start heartbeat
-            if (node.requestedState && newStatus) {
-                node.alarm = false;
-                node.alarmMessage = "";
-                startHeartbeatMonitoring(send);
-            }
-
-            // If call active and status went false → status lost alarm
-            // CRITICAL: Only alarm if we've already received at least one status=true
-            // response. And use the configured heartbeat/status timeout as the delay —
-            // a brief status dropout should NOT alarm faster than the configured
-            // tolerance window. If heartbeat was running, cancel it (we know status
-            // is false now) and let the statusLostTimer take over with the same delay.
-            if (node.requestedState && !newStatus && node.config.runLostStatus && !node.neverReceivedStatus) {
-                // Cancel heartbeat — status is explicitly false, no point monitoring freshness
-                if (node.heartbeatTimer) {
-                    utils.clock.clearTimeout(node.heartbeatTimer);
-                    node.heartbeatTimer = null;
-                }
-
-                // Use heartbeatTimeout as the delay if configured, otherwise statusTimeout.
-                // These are the user's configured tolerance windows for status gaps.
-                const lostDelay = node.config.heartbeatTimeout > 0
-                    ? node.config.heartbeatTimeout * 1000
-                    : (node.config.statusTimeout > 0 ? node.config.statusTimeout * 1000 : 5000);
-
-                node.statusLostTimer = utils.clock.setTimeout(() => {
-                    node.statusLostTimer = null;
-                    if (node.requestedState && !node.actualState && !node.neverReceivedStatus) {
-                        node.alarm = true;
-                        node.alarmMessage = node.config.runLostStatusMessage;
-                        send(buildOutput());
-                        updateNodeStatus();
+                if (node.callDeactivatedAt !== null) {
+                    // Grace period after deactivation: the equipment is allowed
+                    // to wind down. Alarm "stuck" only if status is still true
+                    // beyond the clearDelay window.
+                    const sinceOff = now - node.callDeactivatedAt;
+                    if (node.actualState && sinceOff >= cfg.clearDelay * 1000) {
+                        alarm = true;
+                        message = "Status not clearing after call deactivated";
                     }
-                }, lostDelay);
-            }
-
-            // If call inactive and status goes false → all clear
-            if (!node.requestedState && !newStatus) {
-                if (node.inactiveStatusTimer) {
-                    utils.clock.clearTimeout(node.inactiveStatusTimer);
-                    node.inactiveStatusTimer = null;
-                }
-                node.alarm = false;
-                node.alarmMessage = "";
-            }
-
-            // If status active without call and no clearTimer running → unexpected
-            // Skip if clearTimer is active — we're still in grace period after call deactivated
-            if (!node.requestedState && newStatus && !node.clearTimer && node.config.statusWithoutCall) {
-                node.statusLostTimer = utils.clock.setTimeout(() => {
-                    node.statusLostTimer = null;
-                    if (node.actualState && !node.requestedState) {
-                        node.alarm = true;
-                        node.alarmMessage = node.config.statusWithoutCallMessage;
-                        send(buildOutput());
-                        updateNodeStatus();
-                    }
-                }, 100);  // 100ms hysteresis
-            }
-
-            return true;
-        }
-
-        // ====================================================================
-        // Process status with heartbeat refresh and optional debounce
-        //
-        // CRITICAL: lastStatusTime must be updated on EVERY status=true receipt,
-        // even if the value hasn't changed. Without this, heartbeat monitoring
-        // would alarm despite equipment continuously reporting status=true.
-        //
-        // neverReceivedStatus is only cleared when status=true is received,
-        // not when status=false comes in (false doesn't confirm equipment ran).
-        // ====================================================================
-        function processStatus(newStatus, send) {
-            // Only mark as "received" and update timestamp when status is true
-            // A false status doesn't confirm the equipment responded
-            if (newStatus === true) {
-                node.lastStatusTime = utils.clock.now();
-                node.neverReceivedStatus = false;
-
-                // Clear initial timeout — we received a positive status response
-                if (node.initialStatusTimer) {
-                    utils.clock.clearTimeout(node.initialStatusTimer);
-                    node.initialStatusTimer = null;
+                } else if (node.actualState && cfg.statusWithoutCall && node.lastChangeTime === null) {
+                    // Status active without any call ever having been requested
+                    // (unexpected equipment activity on a cold node).
+                    alarm = true;
+                    message = cfg.statusWithoutCallMessage;
                 }
             }
 
-            // If value hasn't changed (or reverted back), cancel any pending
-            // debounce and just refresh heartbeat timer (no output)
-            if (newStatus === node.actualState) {
-                // Cancel pending debounce — the transient change reverted
-                if (node.debounceTimer) {
-                    utils.clock.clearTimeout(node.debounceTimer);
-                    node.debounceTimer = null;
-                }
-
-                // CRITICAL: If alarm is active and we receive status=true with
-                // call active, clear the alarm. The heartbeat timer sets alarm
-                // without changing actualState, so we must recover here.
-                if (node.alarm && newStatus && node.requestedState) {
-                    node.alarm = false;
-                    node.alarmMessage = "";
-                    startHeartbeatMonitoring(send);
-                    return true;  // Changed (alarm cleared) — caller should send
-                }
-
-                if (node.requestedState && node.actualState && node.config.heartbeatTimeout > 0) {
-                    startHeartbeatMonitoring(send);
-                }
-                return false;  // No change — caller decides whether to send
-            }
-
-            // Value changed — apply debounce if configured
-            if (node.config.debounce > 0) {
-                if (node.debounceTimer) {
-                    utils.clock.clearTimeout(node.debounceTimer);
-                }
-                node.debounceTimer = utils.clock.setTimeout(() => {
-                    node.debounceTimer = null;
-                    processStatusChange(newStatus, send);
-                    send(buildOutput());
-                    updateNodeStatus();
-                }, node.config.debounce);
-                return false;  // Will send after debounce
-            } else {
-                // No debounce — process immediately
-                processStatusChange(newStatus, send);
-                return true;  // Changed — caller should send
-            }
+            // Report raise/clear transitions.
+            const prevAlarm = node.alarm;
+            node.alarm = alarm;
+            node.alarmMessage = alarm ? message : "";
+            node.lastAlarmEvent = (!prevAlarm && alarm) ? "raise"
+                : (prevAlarm && !alarm) ? "clear"
+                : null;
         }
 
         // ====================================================================
         // Reset all state
         // ====================================================================
-        function resetState(send) {
-            clearAllTimers();
+        function resetState() {
             node.requestedState = false;
             node.actualState = false;
             node.alarm = false;
             node.alarmMessage = "";
             node.lastStatusTime = null;
+            node.lastChangeTime = null;
             node.neverReceivedStatus = true;
+            node.callDeactivatedAt = null;
+            node.pendingStatus = null;
+            node.pendingStatusSince = null;
+            node.lastAlarmEvent = null;
             utils.setStatusOK(node, "state reset");
-            send(buildOutput());
+            evaluateAlarms(utils.clock.now());
+            maybeSend(true);
+            updateNodeStatus();
         }
 
         // ====================================================================
-        // Initial status
+        // Core evaluation — runs on every incoming message and every
+        // periodic self-check
+        // ====================================================================
+        async function evaluate(msg) {
+            let callValue, statusValue;
+            try {
+                const results = await Promise.all([
+                    evalBool(node.callValueConfig, node.callValueTypeConfig, node.requestedState, msg),
+                    evalBool(node.statusValueConfig, node.statusValueTypeConfig, node.actualState, msg)
+                ]);
+                callValue = results[0];
+                statusValue = results[1];
+            } catch (err) {
+                node.error(`Error evaluating properties: ${err.message}`);
+                utils.setStatusError(node, `eval error: ${err.message}`);
+                return;
+            }
+
+            const now = utils.clock.now();
+
+            // Distinguish a message-driven evaluation from a self-check.
+            // On a self-check (msg === undefined), msg-typed inputs cannot
+            // resolve — evalBool falls back to the current state. That
+            // fallback must NOT be treated as a fresh equipment observation,
+            // or the heartbeat freshness window would never expire. Only
+            // actual messages refresh lastStatusTime.
+            const fromMessage = msg !== undefined;
+
+            // --- Call transition handling ---
+            if (callValue !== node.requestedState) {
+                node.requestedState = callValue;
+                node.lastChangeTime = now;
+                node.pendingStatus = null;
+                node.pendingStatusSince = null;
+
+                if (callValue) {
+                    // Call activated — start a fresh monitoring cycle.
+                    node.neverReceivedStatus = true;
+                    node.callDeactivatedAt = null;
+                } else {
+                    // Call deactivated — record the time; grace-period logic
+                    // in evaluateAlarms handles wind-down vs. stuck detection.
+                    node.callDeactivatedAt = now;
+                }
+            }
+
+            // --- Status freshness (only true confirms the equipment responded;
+            // only a real message carries a genuine observation) ---
+            if (fromMessage && statusValue === true) {
+                node.lastStatusTime = now;
+                node.neverReceivedStatus = false;
+            }
+
+            // --- Status change confirmation (debounce) ---
+            // On a self-check a msg-typed source cannot be re-read and falls
+            // back to the committed state — that fallback is NOT an
+            // observation, so it must not disturb a pending candidate.
+            // However, a self-check must still ADVANCE the confirmation window
+            // (the candidate was genuinely observed by the last message);
+            // otherwise a change that arrives once would never commit without
+            // further messages. Flow/global sources are re-read fresh each
+            // evaluation and feed the window as genuine observations.
+            const freshObservation = fromMessage ||
+                (node.statusValueTypeConfig !== "msg" && node.statusValueTypeConfig !== "jsonata");
+            if (freshObservation) {
+                if (updateDebounce(statusValue, now)) {
+                    node.actualState = statusValue;
+                }
+            } else if (node.pendingStatus !== null &&
+                       node.pendingStatus !== node.actualState &&
+                       now - node.pendingStatusSince >= node.config.debounce) {
+                // Self-check with a matured msg-typed candidate: the last
+                // genuine observation (the message that started the window)
+                // still holds — commit the CANDIDATE value (statusValue is
+                // the fallback = old committed state on self-checks).
+                const committed = node.pendingStatus;
+                node.pendingStatus = null;
+                node.pendingStatusSince = null;
+                node.actualState = committed;
+            }
+
+            // --- Alarms (level recomputed from current state) ---
+            evaluateAlarms(now);
+
+            maybeSend(false);
+            updateNodeStatus();
+        }
+
+        // ====================================================================
+        // Initial status + periodic self-check timer
         // ====================================================================
         utils.setStatusUnchanged(node, "call:OFF status:OFF | idle");
+
+        const checkMs = node.config.pollInterval * 1000;
+        node.checkTimer = utils.clock.setInterval(() => {
+            evaluate(undefined).catch(err => {
+                utils.setStatusError(node, `check error: ${err.message}`);
+            });
+        }, checkMs);
 
         // ====================================================================
         // Main input handler
         // ====================================================================
         node.on("input", async function(msg, send, done) {
-            send = send || function() { node.send.apply(node, arguments); };
-
             if (!msg) {
                 utils.setStatusError(node, "invalid message");
                 if (done) done();
@@ -487,61 +467,18 @@ module.exports = function(RED) {
             // Handle reset context (project convention)
             if (msg.hasOwnProperty("context") && msg.context === "reset") {
                 if (msg.payload === true) {
-                    resetState(send);
+                    resetState();
                 } else {
                     utils.setStatusError(node, "invalid reset");
+                    // Keep the error status visible — a self-check must not
+                    // immediately overwrite it with the idle display.
+                    node.suppressStatusUpdateUntil = utils.clock.now() + 2000;
                 }
                 if (done) done();
                 return;
             }
 
-            // ----------------------------------------------------------------
-            // 1. Evaluate typed inputs (async phase — acquire busy lock)
-            // ----------------------------------------------------------------
-            if (node.isBusy) {
-                utils.setStatusBusy(node);
-                if (done) done();
-                return;
-            }
-            node.isBusy = true;
-
-            let callValue, statusValue;
-            try {
-                const results = await Promise.all([
-                    evalBool(config.callValue, config.callValueType, node.requestedState, msg),
-                    evalBool(config.statusValue, config.statusValueType, node.actualState, msg),
-                ]);
-                callValue = results[0];
-                statusValue = results[1];
-            } catch (err) {
-                node.error(`Error evaluating properties: ${err.message}`);
-                utils.setStatusError(node, `eval error: ${err.message}`);
-                if (done) done();
-                return;
-            } finally {
-                node.isBusy = false;
-            }
-
-            // ----------------------------------------------------------------
-            // 2. Process call and status values
-            // ----------------------------------------------------------------
-
-            // Track whether call is being deactivated (before processCallChange modifies state)
-            const callJustDeactivated = !callValue && node.requestedState;
-
-            // Process call first (may start/stop timers that status needs)
-            processCallChange(callValue, send);
-
-            // Process status (handles heartbeat refresh, debounce, alarms)
-            // Skip status processing if call was just deactivated with clearDelay=0
-            // (state was already fully cleared by processCallChange)
-            if (!(callJustDeactivated && node.config.clearDelay === 0)) {
-                processStatus(statusValue, send);
-            }
-
-            // Always send current state output on every message
-            send(buildOutput());
-            updateNodeStatus();
+            await evaluate(msg);
             if (done) done();
         });
 
@@ -549,7 +486,10 @@ module.exports = function(RED) {
         // Cleanup
         // ====================================================================
         node.on("close", function(done) {
-            clearAllTimers();
+            if (node.checkTimer) {
+                utils.clock.clearInterval(node.checkTimer);
+                node.checkTimer = null;
+            }
             done();
         });
     }
