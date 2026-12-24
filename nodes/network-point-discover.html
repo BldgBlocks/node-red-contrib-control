@@ -9,6 +9,11 @@
         <button id="node-config-find-bridge" class="editor-button" style="margin-left: 5px; width: 40px;" title="Find Bridge Node"><i class="fa fa-search"></i></button>
     </div>
     <div class="form-row">
+        <label for="node-input-registryId" title="Registry config node that stores discovered remote point catalogs"><i class="fa fa-book"></i> Registry</label>
+        <input type="text" id="node-input-registryId" placeholder="Point Registry" style="width:70%;">
+    </div>
+    <div class="form-tips"><i class="fa fa-info-circle"></i> Discovered points are stored in this registry so read/write nodes can offer searchable point selection.</div>
+    <div class="form-row">
         <label><i class="fa fa-table"></i> Results</label>
         <a id="node-config-view-results" href="#" target="_blank">Open latest discovery</a>
     </div>
@@ -18,7 +23,11 @@
     RED.nodes.registerType("network-point-discover", {
         category: "bldgblocks network",
         color: "#3090C7",
-        defaults: { name: { value: "" }, bridgeNodeId: { value: "", required: true } },
+        defaults: {
+            name: { value: "" },
+            bridgeNodeId: { value: "", required: true },
+            registryId: { value: "", type: "network-service-registry", required: false }
+        },
         inputs: 1,
         outputs: 1,
         inputLabels: "trigger discovery",
@@ -38,6 +47,16 @@
             bridges.sort((left, right) => left.label.localeCompare(right.label));
             $("#node-input-bridgeNodeId").typedInput({ types: [{ value: "bridge", options: bridges }] });
             $("#node-config-find-bridge").on("click", function() { if (node.bridgeNodeId) RED.viewport.reveal(node.bridgeNodeId); });
+
+            // Registry selector (config node dropdown)
+            const registries = [];
+            RED.nodes.eachNode(function(candidate) {
+                if (candidate.type === "network-service-registry") registries.push(candidate);
+            });
+            $("#node-input-registryId").typedInput({ type: "network-service-registry", types: ["network-service-registry"] });
+            if (registries.length === 1 && !node.registryId) {
+                $("#node-input-registryId").val(registries[0].id);
+            }
             const resultsLink = $("#node-config-view-results");
             if (node.id) {
                 resultsLink.on("click", function(event) {

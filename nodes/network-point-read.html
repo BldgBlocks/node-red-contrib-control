@@ -7,6 +7,12 @@
         <label for="node-input-pointId" title="Point ID to cache (e.g., 301)"><i class="fa fa-hashtag"></i> Point ID</label>
         <input type="number" id="node-input-pointId" placeholder="301" min="0" required>
     </div>
+    <div class="form-row">
+        <label for="node-input-point-search" title="Search discovered points from the selected bridge"><i class="fa fa-search"></i> Select Point</label>
+        <input type="text" id="node-input-point-search" placeholder="Type to search..." style="width:100%;">
+        <div id="node-input-point-list" style="max-height:200px;overflow-y:auto;border:1px solid #ccc;margin-top:5px;display:none;"></div>
+        <div id="node-input-point-status" style="font-size:0.85em;color:#666;margin-top:3px;"></div>
+    </div>
     <hr style="margin: 10px 0;">
     <div class="form-row">
         <label for="node-input-outputProperty" title="Set output message property"><i class="fa fa-arrow-right"></i> Target</label>
@@ -84,6 +90,94 @@
                     RED.viewport.reveal(node.bridgeNodeId);
                 }
             });
+
+            // ============================================================
+            // Point picker: load discovered points for selected bridge
+            // ============================================================
+            const $search = $("#node-input-point-search");
+            const $list = $("#node-input-point-list");
+            const $status = $("#node-input-point-status");
+            let remotePoints = [];
+
+            function loadRemotePoints() {
+                if (!node.bridgeNodeId) {
+                    $list.hide();
+                    $status.text("Select a bridge to load discovered points");
+                    return;
+                }
+
+                // Find registry config node (any registry will do for now)
+                let registryId = null;
+                RED.nodes.eachNode(function(n) {
+                    if (n.type === "network-service-registry" && !registryId) registryId = n.id;
+                });
+
+                if (!registryId) {
+                    $list.hide();
+                    $status.text("No registry config node found. Deploy a registry first.");
+                    return;
+                }
+
+                $status.text("Loading discovered points...");
+                $.getJSON(`network-point-registry/remote-points/${registryId}/${node.bridgeNodeId}`, function(points) {
+                    remotePoints = points || [];
+                    if (remotePoints.length === 0) {
+                        $list.hide();
+                        $status.text("No points discovered for this bridge. Run discovery first.");
+                    } else {
+                        $status.text(`${remotePoints.length} points discovered`);
+                        renderPointList("");
+                    }
+                }).fail(function() {
+                    $list.hide();
+                    $status.text("Failed to load points");
+                });
+            }
+
+            function renderPointList(filter) {
+                $list.empty();
+                const filtered = remotePoints.filter(pt => {
+                    if (!filter) return true;
+                    const search = filter.toLowerCase();
+                    return (pt.path && pt.path.toLowerCase().includes(search)) ||
+                           (pt.pointId && String(pt.pointId).includes(search));
+                });
+
+                if (filtered.length === 0) {
+                    $list.append('<div style="padding:8px;color:#999;">No matching points</div>');
+                } else {
+                    filtered.forEach(pt => {
+                        const $item = $('<div>').css({
+                            padding: '6px 8px',
+                            cursor: 'pointer',
+                            borderBottom: '1px solid #eee'
+                        }).hover(
+                            function() { $(this).css('background', '#f0f0f0'); },
+                            function() { $(this).css('background', ''); }
+                        ).on('click', function() {
+                            $("#node-input-pointId").val(pt.pointId);
+                            $list.hide();
+                            $search.val("");
+                        });
+                        $item.html(`<strong>#${pt.pointId}</strong> ${pt.path || ''} <span style="color:#999;font-size:0.9em;">(${pt.type || 'unknown'})</span>`);
+                        $list.append($item);
+                    });
+                }
+                $list.show();
+            }
+
+            $search.on('input', function() {
+                renderPointList($(this).val());
+            });
+
+            // Load points when bridge changes
+            $("#node-input-bridgeNodeId").on('change', function() {
+                node.bridgeNodeId = $(this).typedInput('value');
+                loadRemotePoints();
+            });
+
+            // Initial load
+            loadRemotePoints();
         },
         oneditsave: function() {
             // Optional: log configuration

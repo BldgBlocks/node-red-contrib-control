@@ -37,6 +37,7 @@ module.exports = function(RED) {
         RED.nodes.createNode(this, config);
         const node = this;
         node.bridgeNodeId = config.bridgeNodeId;
+        node.registryId = config.registryId || "";
         node.pendingRequestId = null;
         node.discoveryResult = null;
         node.requestSequence = 0;
@@ -85,6 +86,19 @@ module.exports = function(RED) {
             const count = Object.values(data.message.networkProperties || {})
                 .reduce((total, paths) => total + Object.keys(paths || {}).length, 0);
             utils.setStatusChanged(node, `Discovered ${count} network points`);
+
+            // Store the catalog in the registry so read/write editors can offer
+            // searchable point selection.
+            const registryNode = node.registryId ? RED.nodes.getNode(node.registryId) : null;
+            const bridgeNode = node.bridgeNodeId ? RED.nodes.getNode(node.bridgeNodeId) : null;
+            if (registryNode && typeof registryNode.storeRemoteCatalog === "function") {
+                registryNode.storeRemoteCatalog(
+                    node.bridgeNodeId,
+                    (bridgeNode && bridgeNode.name) || "",
+                    data.message.networkProperties || {},
+                    data.timestamp
+                );
+            }
 
             // Emit event so nodes referencing remote points (e.g. write nodes)
             // can learn point names/paths without polling
