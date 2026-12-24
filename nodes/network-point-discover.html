@@ -9,8 +9,12 @@
         <button id="node-config-find-bridge" class="editor-button" style="margin-left: 5px; width: 40px;" title="Find Bridge Node"><i class="fa fa-search"></i></button>
     </div>
     <div class="form-row">
-        <label><i class="fa fa-table"></i> Results</label>
+        <label><i class="fa fa-table"></i> Discovery</label>
+        <button type="button" id="node-config-run-discovery" class="editor-button" style="margin-right:8px;"><i class="fa fa-play"></i> Run Discovery</button>
         <a id="node-config-view-results" href="#" target="_blank">Open latest discovery</a>
+    </div>
+    <div class="form-row">
+        <span id="node-config-discovery-status" style="font-size:0.85em;color:#666;"></span>
     </div>
 </script>
 
@@ -39,6 +43,8 @@
             $("#node-input-bridgeNodeId").typedInput({ types: [{ value: "bridge", options: bridges }] });
             $("#node-config-find-bridge").on("click", function() { if (node.bridgeNodeId) RED.viewport.reveal(node.bridgeNodeId); });
             const resultsLink = $("#node-config-view-results");
+            const runButton = $("#node-config-run-discovery");
+            const statusSpan = $("#node-config-discovery-status");
             if (node.id) {
                 resultsLink.on("click", function(event) {
                     event.preventDefault();
@@ -52,7 +58,29 @@
                             RED.notify("Unable to load discovery results.", "error");
                         });
                 });
-            } else resultsLink.hide();
+
+                // Run discovery from the editor (node must be deployed)
+                runButton.on("click", function() {
+                    runButton.prop("disabled", true).find("i").removeClass("fa-play").addClass("fa-spinner fa-spin");
+                    statusSpan.text("Running discovery...");
+                    $.post(`network-point-discover/${node.id}/run`)
+                        .done(function(result) {
+                            const count = (result.points || []).length;
+                            statusSpan.text(`Discovered ${count} point${count === 1 ? "" : "s"}. Close and reopen a read/write node to see them.`);
+                        })
+                        .fail(function(xhr) {
+                            const message = (xhr.responseJSON && xhr.responseJSON.error) || "Discovery failed";
+                            statusSpan.text(message);
+                        })
+                        .always(function() {
+                            runButton.prop("disabled", false).find("i").removeClass("fa-spinner fa-spin").addClass("fa-play");
+                        });
+                });
+            } else {
+                resultsLink.hide();
+                runButton.prop("disabled", true);
+                statusSpan.text("Deploy the node first to run discovery from here.");
+            }
         }
     });
 </script>

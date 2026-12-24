@@ -1,7 +1,7 @@
 <script type="text/html" data-template-name="network-point-read">
     <div class="form-row">
         <label for="node-input-name" title="Display name shown on canvas"><i class="fa fa-tag"></i> Name</label>
-        <input type="text" id="node-input-name" placeholder="Point #101">
+        <input type="text" id="node-input-name" placeholder="">
     </div>
     <div class="form-row">
         <label for="node-input-pointId" title="Point ID to cache (e.g., 301)"><i class="fa fa-hashtag"></i> Point ID</label>
@@ -10,8 +10,8 @@
     <div class="form-row">
         <label for="node-input-point-search" title="Search discovered points from the selected bridge"><i class="fa fa-search"></i> Select Point</label>
         <input type="text" id="node-input-point-search" placeholder="Type to search..." style="width:100%;">
-        <div id="node-input-point-list" style="max-height:200px;overflow-y:auto;border:1px solid #ccc;margin-top:5px;display:none;"></div>
-        <div id="node-input-point-status" style="font-size:0.85em;color:#666;margin-top:3px;"></div>
+        <div id="node-input-point-list" style="max-height:200px;overflow-y:auto;border:1px solid var(--red-ui-form-input-border-color);background:var(--red-ui-form-input-background);color:var(--red-ui-form-text-color);margin-top:5px;display:none;"></div>
+        <div id="node-input-point-status" style="font-size:0.85em;color:var(--red-ui-form-placeholder-color);margin-top:3px;"></div>
     </div>
     <hr style="margin: 10px 0;">
     <div class="form-row">
@@ -160,22 +160,22 @@
                 });
 
                 if (filtered.length === 0) {
-                    $list.append('<div style="padding:8px;color:#999;">No matching points</div>');
+                    $list.append('<div style="padding:8px;color:var(--red-ui-form-placeholder-color);">No matching points</div>');
                 } else {
                     filtered.forEach(pt => {
                         const $item = $('<div>').css({
                             padding: '6px 8px',
                             cursor: 'pointer',
-                            borderBottom: '1px solid #eee'
+                            borderBottom: '1px solid var(--red-ui-form-input-border-color)'
                         }).hover(
-                            function() { $(this).css('background', '#f0f0f0'); },
+                            function() { $(this).css('background', 'var(--red-ui-header-button-background-hover)'); },
                             function() { $(this).css('background', ''); }
                         ).on('click', function() {
                             $("#node-input-pointId").val(pt.pointId);
-                            $list.hide();
                             $search.val("");
+                            renderPointList("");  // Re-render full list, keep it open
                         });
-                        $item.html(`<strong>#${pt.pointId}</strong> ${pt.path || ''} <span style="color:#999;font-size:0.9em;">(${pt.type || 'unknown'})</span>`);
+                        $item.html(`<strong>#${pt.pointId}</strong> ${pt.path || ''} <span style="color:var(--red-ui-form-placeholder-color);font-size:0.9em;">(${pt.type || 'unknown'})</span>`);
                         $list.append($item);
                     });
                 }
@@ -184,6 +184,13 @@
 
             $search.on('input', function() {
                 renderPointList($(this).val());
+            });
+
+            // Re-open the list when the search box is focused/clicked again
+            $search.on('focus click', function() {
+                if (remotePoints.length > 0) {
+                    renderPointList($(this).val());
+                }
             });
 
             // Load points when bridge changes

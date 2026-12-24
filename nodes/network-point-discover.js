@@ -1,7 +1,42 @@
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
 let resultsEndpointRegistered = false;
 
 module.exports = function(RED) {
     const utils = require('./utils')(RED);
+
+    // File-based persistence in ~/.node-red/.bldgblocks/control/ (matches
+    // changeover-block and other control nodes). Independent of context store.
+    const userDir = (RED.settings && RED.settings.userDir)
+        || process.env.NODE_RED_HOME
+        || path.join(os.homedir(), ".node-red");
+    const stateDir = path.join(userDir, ".bldgblocks", "control");
+
+    function discoveryStateFile(nodeId) {
+        return path.join(stateDir, `discover-${nodeId}.json`);
+    }
+
+    function loadDiscoveryState(nodeId) {
+        try {
+            const file = discoveryStateFile(nodeId);
+            if (fs.existsSync(file)) {
+                return JSON.parse(fs.readFileSync(file, "utf8"));
+            }
+        } catch (e) { /* corrupt or missing - start fresh */ }
+        return null;
+    }
+
+    function saveDiscoveryState(nodeId, data) {
+        try {
+            if (!fs.existsSync(stateDir)) fs.mkdirSync(stateDir, { recursive: true });
+            const file = discoveryStateFile(nodeId);
+            const tempFile = `${file}.tmp`;
+            fs.writeFileSync(tempFile, JSON.stringify(data), "utf8");
+            fs.renameSync(tempFile, file);
+        } catch (e) { /* best-effort */ }
+    }
 
     function escapeHtml(value) {
         return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -59,6 +94,43 @@ module.exports = function(RED) {
             }
             res.json(flattenDiscoveredPoints(node.discoveryResult));
         });
+
+        // Editor-time discovery trigger: runs discovery on the deployed node
+        // and responds with the point list when the result arrives (or times out).
+        RED.httpAdmin.post("/network-point-discover/:id/run", RED.auth.needsPermission("flows.write"), function(req, res) {
+            const node = RED.nodes.getNode(req.params.id);
+            if (!node || typeof node.triggerDiscovery !== "function") {
+                return res.status(404).json({ error: "Discovery node not found" });
+            }
+            if (node.pendingRequestId) {
+                return res.status(409).json({ error: "Discovery already pending" });
+            }
+
+            let responded = false;
+            const finish = (body) => {
+                if (responded) return;
+                responded = true;
+                clearTimeout(timeout);
+                node.off("editorDiscoveryComplete", onComplete);
+                res.json(body);
+            };
+            const onComplete = (data) => {
+                if (data.error) {
+                    finish({ error: data.errorMessage || "Discovery failed" });
+                } else {
+                    finish({ points: flattenDiscoveredPoints(node.discoveryResult), timestamp: data.timestamp });
+                }
+            };
+            const timeout = setTimeout(() => finish({ error: "Discovery timed out" }), 15000);
+
+            node.on("editorDiscoveryComplete", onComplete);
+            const started = node.triggerDiscovery();
+            if (!started) {
+                clearTimeout(timeout);
+                node.off("editorDiscoveryComplete", onComplete);
+                return res.status(409).json({ error: "Discovery could not start (check bridge)" });
+            }
+        });
     }
 
     function NetworkPointDiscoverNode(config) {
@@ -69,14 +141,24 @@ module.exports = function(RED) {
         node.discoveryResult = null;
         node.requestSequence = 0;
 
+        // Restore cached discovery results from file so the picker list
+        // survives restarts and deploys.
+        const saved = loadDiscoveryState(node.id);
+        if (saved && saved.networkProperties) {
+            node.discoveryResult = saved;
+            const count = Object.values(saved.networkProperties || {})
+                .reduce((total, paths) => total + Object.keys(paths || {}).length, 0);
+            utils.setStatusOK(node, `Ready (${count} points cached)`);
+        }
+
         const triggerDiscovery = function() {
             if (node.pendingRequestId) {
                 utils.setStatusWarn(node, "Discovery already pending");
-                return;
+                return false;
             }
             if (!node.bridgeNodeId) {
                 utils.setStatusError(node, "bridge missing");
-                return;
+                return false;
             }
             const requestId = `${node.id}_discover_${utils.clock.now()}_${++node.requestSequence}`;
             node.pendingRequestId = requestId;
@@ -86,7 +168,10 @@ module.exports = function(RED) {
                 requestId: requestId
             });
             utils.setStatusUnchanged(node, "Discovering network points...");
+            return true;
         };
+        // Exposed for the editor-time "Run discovery" HTTP endpoint
+        node.triggerDiscovery = triggerDiscovery;
 
         node.on("input", function(msg, send, done) {
             if (!msg || msg.action === undefined || msg.action === "discover") {
@@ -105,11 +190,21 @@ module.exports = function(RED) {
                 return;
             }
             node.pendingRequestId = null;
+
+            // Notify any editor-time "Run discovery" listener first
+            if (data.error) {
+                node.emit("editorDiscoveryComplete", { error: true, errorMessage: data.errorMessage });
+            } else {
+                node.emit("editorDiscoveryComplete", { error: false, timestamp: data.timestamp });
+            }
+
             if (data.error) {
                 utils.setStatusError(node, data.errorMessage || "Discovery failed");
                 return;
             }
             node.discoveryResult = data.message;
+            // Persist to file so the picker list survives restarts and deploys
+            saveDiscoveryState(node.id, data.message);
             const count = Object.values(data.message.networkProperties || {})
                 .reduce((total, paths) => total + Object.keys(paths || {}).length, 0);
             utils.setStatusChanged(node, `Discovered ${count} network points`);
