@@ -9,11 +9,9 @@
     </div>
     <div class="form-row">
         <label for="node-input-point-search" title="Search discovered points from the selected bridge"><i class="fa fa-search"></i> Select Point</label>
-        <div style="width:100%;">
-            <input type="text" id="node-input-point-search" placeholder="Type to search..." style="width:100%;margin-bottom:5px;">
-            <div id="node-input-point-list" style="max-height:220px;overflow-y:auto;border:1px solid #ccc;border-radius:3px;background:#fff;display:none;"></div>
-            <div id="node-input-point-status" style="font-size:0.85em;color:#666;margin-top:3px;"></div>
-        </div>
+        <input type="text" id="node-input-point-search" placeholder="Type to search..." style="width:100%;">
+        <div id="node-input-point-list" style="max-height:200px;overflow-y:auto;border:1px solid #ccc;margin-top:5px;display:none;"></div>
+        <div id="node-input-point-status" style="font-size:0.85em;color:#666;margin-top:3px;"></div>
     </div>
     <div class="form-row">
         <label for="node-input-priority" title="Write priority (1=highest, 16=lowest)"><i class="fa fa-sort-numeric-asc"></i> Priority</label>
@@ -169,23 +167,22 @@
                 });
 
                 if (filtered.length === 0) {
-                    $list.append('<div style="padding:10px;color:#999;text-align:center;font-style:italic;">No matching points</div>');
+                    $list.append('<div style="padding:8px;color:#999;">No matching points</div>');
                 } else {
                     filtered.forEach(pt => {
                         const $item = $('<div>').css({
-                            padding: '8px 10px',
+                            padding: '6px 8px',
                             cursor: 'pointer',
-                            borderBottom: '1px solid #e0e0e0',
-                            fontSize: '0.95em'
+                            borderBottom: '1px solid #eee'
                         }).hover(
-                            function() { $(this).css({ background: '#f5f5f5', borderLeft: '3px solid #3090C7' }); },
-                            function() { $(this).css({ background: '', borderLeft: '' }); }
+                            function() { $(this).css('background', '#f0f0f0'); },
+                            function() { $(this).css('background', ''); }
                         ).on('click', function() {
                             $("#node-input-pointId").val(pt.pointId);
                             $list.hide();
                             $search.val("");
                         });
-                        $item.html(`<span style="color:#3090C7;font-weight:600;margin-right:6px;">#${pt.pointId}</span>${pt.path || ''} <span style="color:#999;font-size:0.85em;margin-left:4px;">(${pt.type || 'unknown'})</span>`);
+                        $item.html(`<strong>#${pt.pointId}</strong> ${pt.path || ''} <span style="color:#999;font-size:0.9em;">(${pt.type || 'unknown'})</span>`);
                         $list.append($item);
                     });
                 }
