@@ -36,7 +36,16 @@
         defaults: {
             name: { value: "Network Bridge" },
             transport: { value: "websocket" },
-            registry: { value: "", type: "network-service-registry" },
+            // Registry is only consulted for the BACnet transport, so empty
+            // is a valid state (websocket bridges don't need it). Without
+            // required:false + validate, Node-RED marks an empty config-type
+            // property invalid.
+            registry: {
+                value: "",
+                type: "network-service-registry",
+                required: false,
+                validate: function(v) { return v === "" || !!RED.nodes.node(v); }
+            },
             bacnetDevice: { value: "", validate: function(v) { return v === "" || (!isNaN(parseInt(v)) && parseInt(v) >= 1); } },
             startupDelay: { value: 30, required: false, validate: function(v) { return !isNaN(parseInt(v)) && parseInt(v) >= 0; } }
         },
