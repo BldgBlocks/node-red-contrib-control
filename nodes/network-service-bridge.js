@@ -1,5 +1,6 @@
 module.exports = function(RED) {
     const utils = require('./utils')(RED);
+    const bacnet = require('./network-bacnet-transport');
 
     function NetworkServiceBridgeNode(config) {
         RED.nodes.createNode(this, config);
@@ -14,8 +15,52 @@ module.exports = function(RED) {
         node.requestTimeout = Number.isInteger(parsedRequestTimeout) && parsedRequestTimeout > 0
             ? parsedRequestTimeout
             : 10000;
+        node.transport = config.transport || "websocket";
+        node.bacnetDevice = config.bacnetDevice !== undefined && config.bacnetDevice !== null && config.bacnetDevice !== ""
+            ? parseInt(config.bacnetDevice, 10) : null;
         node.startupTime = utils.clock.now();  // Track when node was deployed
         node.startupComplete = false;
+
+        // ====================================================================
+        // BACnet transport: point metadata resolution
+        // ====================================================================
+        // The bridge resolves point metadata (writable, data type) from the
+        // registry so it can derive BACnet object types. The registry stays
+        // BACnet-agnostic; all translation lives here.
+        const registryNode = node.transport === "bacnet" && config.registry
+            ? RED.nodes.getNode(config.registry)
+            : null;
+
+        async function resolvePointInfo(pointId) {
+            if (!registryNode || typeof registryNode.lookup !== "function") return null;
+            const entry = registryNode.lookup(pointId);
+            if (!entry?.path) return null;
+            try {
+                const state = await utils.getGlobalState(node, entry.path, entry.store || "default");
+                if (!state) return null;
+                return {
+                    writable: !!entry.writable,
+                    dataType: state.metadata?.type,
+                    // physicalPoint can live in registry entry (set by register node) or the network object
+                    physicalPoint: !!(entry.physicalPoint || state.network?.physicalPoint || state.metadata?.physicalPoint)
+                };
+            } catch (error) {
+                node.trace(`Point metadata unavailable for #${pointId}: ${error.message}`);
+                return null;
+            }
+        }
+
+        // Translate an outbound bridge request for the active transport.
+        // Returns the message to send on the wire, or null if untranslatable.
+        async function translateOutbound(request) {
+            if (node.transport !== "bacnet") return request;
+            if (request.action === "discover") {
+                return bacnet.toBacnetRequest(request, null);
+            }
+            const pointId = typeof request.pointId === "number" ? request.pointId : parseInt(request.pointId, 10);
+            const pointInfo = await resolvePointInfo(pointId);
+            return bacnet.toBacnetRequest(request, pointInfo);
+        }
 
         // ====================================================================
         // Initialize state
@@ -98,7 +143,7 @@ module.exports = function(RED) {
                 isStartupPhase: isStartupPhase     // Mark if during startup (errors suppressed)
             };
 
-            // Create outbound message for WebSocket
+            // Create outbound message for the active transport
             const outMsg = {
                 action: "read",
                 pointId: data.pointId,
@@ -106,8 +151,19 @@ module.exports = function(RED) {
                 timestamp: utils.clock.now()
             };
 
-            // Send through WebSocket
-            node.send(outMsg);
+            // Translate for the selected transport (identity for websocket)
+            translateOutbound(outMsg).then(translated => {
+                if (!translated) {
+                    const errorText = `Untranslatable read request for point #${data.pointId}`;
+                    utils.setStatusWarn(node, errorText);
+                    node.error(errorText);
+                    removePendingRequest(data.requestId);
+                    return;
+                }
+                node.send(translated);
+            }).catch(error => {
+                node.error(`Read translation failed for point #${data.pointId}: ${error.message}`);
+            });
             
             node.stats.sent++;
             updateStatus();
@@ -186,7 +242,7 @@ module.exports = function(RED) {
                 isStartupPhase: isStartupPhase  // Mark if during startup (errors suppressed)
             };
 
-            // Create outbound message for WebSocket
+            // Create outbound message for the active transport
             const outMsg = {
                 action: "write",
                 pointId: data.pointId,
@@ -196,8 +252,19 @@ module.exports = function(RED) {
                 timestamp: utils.clock.now()
             };
 
-            // Send through WebSocket
-            node.send(outMsg);
+            // Translate for the selected transport (identity for websocket)
+            translateOutbound(outMsg).then(translated => {
+                if (!translated) {
+                    const errorText = `Untranslatable write request for point #${data.pointId}`;
+                    utils.setStatusWarn(node, errorText);
+                    node.error(errorText);
+                    removePendingRequest(data.requestId);
+                    return;
+                }
+                node.send(translated);
+            }).catch(error => {
+                node.error(`Write translation failed for point #${data.pointId}: ${error.message}`);
+            });
             
             node.stats.sent++;
             updateStatus();
@@ -254,10 +321,14 @@ module.exports = function(RED) {
                 action: "discover"
             };
 
-            node.send({
+            translateOutbound({
                 action: "discover",
                 requestId: data.requestId,
                 timestamp: utils.clock.now()
+            }).then(translated => {
+                if (translated) node.send(translated);
+            }).catch(error => {
+                node.error(`Discovery translation failed: ${error.message}`);
             });
             node.stats.sent++;
             updateStatus();
@@ -284,7 +355,7 @@ module.exports = function(RED) {
         // Main message handler - ONLY processes WebSocket responses
         // Read/write requests come via events, not wired input
         // ====================================================================
-        node.on("input", function(msg, send, done) {
+        node.on("input", async function(msg, send, done) {
             send = send || function() { node.send.apply(node, arguments); };
 
             // Guard against invalid msg
@@ -292,6 +363,19 @@ module.exports = function(RED) {
                 utils.setStatusError(node, "invalid message");
                 if (done) done();
                 return;
+            }
+
+            // ================================================================
+            // BACnet transport: inbound responses arrive in BACnet shape
+            // { requestId, pointId, value|error, bacnet: {...} } and are
+            // translated into the bridge protocol before routing.
+            // Management actions pass through untranslated.
+            // ================================================================
+            if (node.transport === "bacnet" && (msg.bacnet || msg.error)) {
+                const translated = bacnet.fromBacnetResponse(msg);
+                if (translated) {
+                    msg = translated;
+                }
             }
 
             // Discovery replies contain registry data rather than a pointId.
@@ -324,7 +408,7 @@ module.exports = function(RED) {
             // ================================================================
             
             // Check if this looks like a point response (has network.pointId or status.pointId)
-            const rawPointId = msg.network?.pointId ?? msg.status?.pointId ?? msg.pointId;
+            const rawPointId = msg.network?.pointId ?? msg.status?.pointId ?? msg.pointId ?? msg.bacnet?.objectInstance;
             // Normalize to number - point-read stores pointId as int, but WebSocket responses may return strings
             const responsePointId = rawPointId !== undefined && rawPointId !== null ? parseInt(rawPointId, 10) : undefined;
             const responseValue = msg.value ?? msg.payload;

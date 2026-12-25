@@ -21,6 +21,11 @@
         <input type="checkbox" id="node-input-writable" style="display: inline-block; width: auto; vertical-align: top;">
         <span style="color: #666;"> Allow network to write to this point?</span>
     </div>
+    <div class="form-row">
+        <label for="node-input-physicalPoint"><i class="fa fa-cogs"></i> Physical Point</label>
+        <input type="checkbox" id="node-input-physicalPoint" style="display: inline-block; width: auto; vertical-align: top;">
+        <span style="color: #666;"> Direct hardware point? Writable becomes ao/bo, read-only becomes ai/bi (e.g. a raw input piped to a network variable).</span>
+    </div>
 </script>
 
 <script type="text/javascript">
@@ -31,7 +36,8 @@
             name: { value: "" },
             registry: { value: "", type: "network-service-registry", required: true },
             pointId: { value: null, required: true, validate: RED.validators.number() },
-            writable: { value: false }
+            writable: { value: false },
+            physicalPoint: { value: false }
         },
         inputs: 1,
         outputs: 1,
@@ -152,6 +158,7 @@
             if (idInput.val().trim() === "") {
                 loadNextFreeId(regInput.val());
             }
+
         }
     });
 </script>

@@ -8,6 +8,7 @@ module.exports = function(RED) {
         node.registry = RED.nodes.getNode(config.registry);
         node.pointId = parseInt(config.pointId);
         node.writable = !!config.writable;
+        node.physicalPoint = !!config.physicalPoint;
         node.isRegistered = false;
 
         // Initial Registration
@@ -80,7 +81,8 @@ module.exports = function(RED) {
                         network: {
                             registry: node.registry.name,
                             pointId: node.pointId,
-                            writable: node.writable
+                            writable: node.writable,
+                            physicalPoint: node.physicalPoint
                         }
                     };
                     

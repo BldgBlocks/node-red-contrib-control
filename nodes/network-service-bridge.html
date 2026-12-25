@@ -5,6 +5,25 @@
     </div>
     <hr style="margin: 10px 0;">
     <div class="form-row">
+        <label for="node-input-transport" title="Wire protocol used to reach remote points"><i class="fa fa-plug"></i> Transport</label>
+        <select id="node-input-transport">
+            <option value="websocket">WebSocket</option>
+            <option value="bacnet">BACnet</option>
+        </select>
+    </div>
+    <div class="form-row bacnet-only" style="display:none">
+        <label for="node-input-registry" title="Registry used to resolve point metadata (writable, data type) for BACnet object type derivation"><i class="fa fa-th-list"></i> Registry</label>
+        <input type="text" id="node-input-registry">
+    </div>
+    <div class="form-row bacnet-only" style="display:none">
+        <label for="node-input-bacnetDevice" title="Local BACnet device instance number (informational; the wire driver uses its own stack config)"><i class="fa fa-microchip"></i> Local Device Instance</label>
+        <input type="number" id="node-input-bacnetDevice" placeholder="e.g. 4101" min="1" step="1">
+    </div>
+    <div class="form-row bacnet-only" style="display:none">
+        <label><i class="fa fa-info-circle"></i> <span style="color:#999;font-size:12px">pointId maps 1:1 to BACnet object instance. Writable points become av/bv/mv automatically; physical outputs require an explicit opt-in.</span></label>
+    </div>
+    <hr style="margin: 10px 0;">
+    <div class="form-row">
         <label for="node-input-startupDelay" title="Delay before processing requests (seconds, allows network to come online)"><i class="fa fa-clock-o"></i> Startup Delay (sec)</label>
         <input type="number" id="node-input-startupDelay" placeholder="30" min="0" step="1">
     </div>
@@ -16,6 +35,9 @@
         color: "#3090C7",
         defaults: {
             name: { value: "Network Bridge" },
+            transport: { value: "websocket" },
+            registry: { value: "", type: "network-service-registry" },
+            bacnetDevice: { value: "", validate: function(v) { return v === "" || (!isNaN(parseInt(v)) && parseInt(v) >= 1); } },
             startupDelay: { value: 30, required: false, validate: function(v) { return !isNaN(parseInt(v)) && parseInt(v) >= 0; } }
         },
         inputs: 1,
@@ -26,6 +48,14 @@
         paletteLabel: "network point bridge",
         label: function() {
             return this.name || "network point bridge";
+        },
+        oneditprepare: function() {
+            const updateVisibility = function() {
+                const isBacnet = $("#node-input-transport").val() === "bacnet";
+                $(".bacnet-only").toggle(isBacnet);
+            };
+            $("#node-input-transport").on("change", updateVisibility);
+            updateVisibility();
         }
     });
 </script>

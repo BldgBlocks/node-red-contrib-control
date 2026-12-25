@@ -56,7 +56,7 @@ describe("network-point-register", function() {
                     metadata: { path: "zones/office/temp", store: "default", type: "number" }
                 });
                 const enriched = await response;
-                assert.deepStrictEqual(enriched.network, { registry: "Main", pointId: 12, writable: true });
+                assert.deepStrictEqual(enriched.network, { registry: "Main", pointId: 12, writable: true, physicalPoint: false });
                 assert.strictEqual(registry.lookup(12).path, "zones/office/temp");
 
                 const update = new Promise(resolve => helper._RED.events.once("bldgblocks:network:point-update", resolve));
